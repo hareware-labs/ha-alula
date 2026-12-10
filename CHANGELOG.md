@@ -4,6 +4,11 @@ All notable changes to this fork are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.2.2] - 2026-12-10
+
+### Changed
+- Listed as "Alula / Cove Security" so the integration can be found by either name. Cove Security systems run on Alula Connect+ hardware; arm, disarm and status are verified on a Cove system.
+
 ## [0.1.2.1]
 
 First release of this fork. Changes are relative to upstream [pschorf/ha-alula](https://github.com/pschorf/ha-alula) v0.1.1.
@@ -47,5 +52,6 @@ First release of this fork. Changes are relative to upstream [pschorf/ha-alula](
 - Diagnostics redact the panel and zone names.
 - PINs and access and refresh tokens are masked in logs.
 
-[Unreleased]: https://github.com/hareware-labs/ha-alula/compare/v0.1.2.1...HEAD
+[Unreleased]: https://github.com/hareware-labs/ha-alula/compare/v0.1.2.2...HEAD
+[0.1.2.2]: https://github.com/hareware-labs/ha-alula/compare/v0.1.2.1...v0.1.2.2
 [0.1.2.1]: https://github.com/hareware-labs/ha-alula/releases/tag/v0.1.2.1

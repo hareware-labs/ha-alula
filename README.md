@@ -2,9 +2,9 @@
   <img src="custom_components/alula/brand/logo@2x.png" alt="Alula logo" width="256">
 </p>
 
-# Alula for Home Assistant
+# Alula / Cove Security for Home Assistant
 
-Arm, disarm and monitor Alula alarm panels (Connect+, Helix) from Home Assistant through the Alula cloud.
+Arm, disarm and monitor Alula alarm panels (Connect+, Helix) from Home Assistant through the Alula cloud. Works with **Cove Security** systems, which run on Alula Connect+ hardware.
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hareware-labs/ha-alula)
 [![GitHub release](https://img.shields.io/github/v/release/hareware-labs/ha-alula)](https://github.com/hareware-labs/ha-alula/releases)
@@ -16,7 +16,7 @@ Arm, disarm and monitor Alula alarm panels (Connect+, Helix) from Home Assistant
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=alula)
 
 > [!NOTE]
-> This is a maintained fork of [pschorf/ha-alula](https://github.com/pschorf/ha-alula). It adds arm and disarm for Connect+ panels. See [Relationship to upstream](#relationship-to-upstream).
+> This is a maintained fork of [pschorf/ha-alula](https://github.com/pschorf/ha-alula). It adds arm and disarm for Connect+ panels, including Cove Security systems. See [Relationship to upstream](#relationship-to-upstream).
 
 ![Alarm panel card in Home Assistant showing the Alula panel with arm and disarm buttons](docs/images/alarm-panel-card.png)
 
@@ -60,9 +60,10 @@ Changes per version are in the [changelog](CHANGELOG.md).
 | Panel | Arm / disarm | Partition status | Zone sensors |
 |---|---|---|---|
 | **Connect+** | Verified on real hardware. | Verified. | None. The panel rejects zone status requests, so no zone entities are created. |
+| **Cove Security** (Connect+ hardware) | Verified on a Cove system. | Verified. | None, same as Connect+. |
 | **Helix** and others | Legacy command fallback. Not verified by this fork. | Used if the panel answers. | Created per zone when the panel reports them (upstream behavior). Not verified by this fork. |
 
-Only partition 1 is controlled. If you have tested another panel or a multi-partition setup, [open an issue](https://github.com/hareware-labs/ha-alula/issues) with the result.
+Other security companies that resell Alula panels under their own brand should work the same way if their system uses the Alula cloud. Only partition 1 is controlled. If you have tested another panel or a multi-partition setup, [open an issue](https://github.com/hareware-labs/ha-alula/issues) with the result.
 
 ## Installation
 
@@ -90,7 +91,7 @@ Go to **Settings > Devices & services > Add integration > Alula**, or use the **
 
 | Field | Required | Description |
 |---|---|---|
-| Email | Yes | The email address you use to sign in to the Alula app. |
+| Email | Yes | The email address you use to sign in to the Alula app. Cove customers: use the credentials for your Alula account. |
 | Password | Yes | Your Alula account password. |
 | Panel ID | No | Only needed if your account has multiple panels. Found in the Alula app under device settings. Blank uses the first panel on the account. An ID that is not on the account is rejected. |
 
