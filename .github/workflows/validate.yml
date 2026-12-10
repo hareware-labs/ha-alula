@@ -35,4 +35,21 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install aiohttp pytest pytest-asyncio
+      # Library tests only: tests/conftest.py skips tests/integration when
+      # pytest-homeassistant-custom-component is not installed.
+      - run: python -m pytest -q tests
+
+  tests-homeassistant:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # Home Assistant 2026.x requires Python 3.14.
+          python-version: "3.14"
+      # Pins homeassistant==2026.10.4 (newest release of the plugin).
+      - run: pip install pytest-homeassistant-custom-component==0.13.375
+      # Library and Home Assistant integration tests together.
       - run: python -m pytest -q tests

@@ -1,11 +1,21 @@
 """Constants for the Alula Home Assistant integration."""
 
-DOMAIN = "alula"
+from __future__ import annotations
 
-CONF_PANEL_ID = "panel_id"
+from typing import Final
 
-DEFAULT_SCAN_INTERVAL = 30  # seconds
+DOMAIN: Final = "alula"
 
-# Entry data keys
-DATA_CLIENT = "client"
-DATA_COORDINATOR = "coordinator"
+CONF_PANEL_ID: Final = "panel_id"
+
+# Options: optional local alarm code (stored only as a salted PBKDF2 hash).
+CONF_CODE: Final = "code"
+CONF_CLEAR_CODE: Final = "clear_code"
+CONF_CODE_ARM_REQUIRED: Final = "code_arm_required"
+CONF_CODE_HASH: Final = "code_hash"
+CONF_CODE_SALT: Final = "code_salt"
+CONF_CODE_ITERATIONS: Final = "code_iterations"
+
+DEFAULT_SCAN_INTERVAL: Final = 30  # seconds
+
+MANUFACTURER: Final = "Alula"

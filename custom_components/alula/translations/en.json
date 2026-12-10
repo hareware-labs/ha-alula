@@ -1,0 +1,94 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Alula",
+        "description": "Sign in with your Alula account to control your alarm panel.",
+        "data": {
+          "username": "Email",
+          "password": "Password",
+          "panel_id": "Panel ID"
+        },
+        "data_description": {
+          "username": "The email address you use to sign in to the Alula app.",
+          "password": "Your Alula account password.",
+          "panel_id": "Optional. Only needed if your account has multiple panels. You can find this in the Alula app under device settings."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Alula",
+        "description": "The Alula password for {username} is no longer valid. Enter the current password.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "Your Alula account password."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Alula",
+        "description": "Update the credentials or panel used by this Alula entry. The email must stay the same.",
+        "data": {
+          "username": "Email",
+          "password": "Password",
+          "panel_id": "Panel ID"
+        },
+        "data_description": {
+          "username": "The email address you use to sign in to the Alula app.",
+          "password": "Your Alula account password.",
+          "panel_id": "Optional. Leave blank to use the first panel on the account."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email or password. Please check your credentials.",
+      "cannot_connect": "Could not connect to the Alula API. Please check your internet connection.",
+      "unknown": "An unexpected error occurred. Check the Home Assistant logs for details."
+    },
+    "abort": {
+      "already_configured": "This Alula account is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_account": "The email must match the Alula account this entry was set up with."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alarm code",
+        "description": "Alula authorizes arm and disarm through your account, so no code is needed by default. Optionally set a local code that Home Assistant asks for and checks before sending a command. Only a salted hash of the code is stored. On older panels that reject the account-based disarm, set this to your panel user code: the entered code is then also offered to the panel as its PIN.",
+        "data": {
+          "code": "New code",
+          "code_arm_required": "Require the code to arm",
+          "clear_code": "Remove the code"
+        },
+        "data_description": {
+          "code": "4 to 12 digits. Leave blank to keep the current code (or to use no code if none is set).",
+          "code_arm_required": "If off, the code is only needed to disarm. Requires a code to be set.",
+          "clear_code": "Remove the stored code so no code is asked for."
+        }
+      }
+    },
+    "error": {
+      "invalid_code_format": "The code must be 4 to 12 digits.",
+      "code_required_for_arm": "Set a code before requiring it to arm."
+    }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "Alula rejected the stored credentials. Re-authenticate the integration."
+    },
+    "cannot_connect": {
+      "message": "Could not connect to the Alula API: {error}"
+    },
+    "update_failed": {
+      "message": "Could not update the Alula panel status: {error}"
+    },
+    "command_failed": {
+      "message": "Alula could not {action}: {error}"
+    },
+    "invalid_code": {
+      "message": "Invalid or missing alarm code for {entity_id}."
+    }
+  }
+}

@@ -2,66 +2,130 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import timedelta
+import logging
 
-from homeassistant.core import HomeAssistant
+import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
-
-try:
-    from .pyalula import AlulaClient, AlarmPanel
-    from .pyalula.client import AlulaAuthError, AlulaApiError
-except ImportError:
-    pass
+from .const import CONF_PANEL_ID, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .pyalula import AlarmPanel, AlulaApiError, AlulaAuthError, AlulaClient
 
 _LOGGER = logging.getLogger(__name__)
 
+# Network-level failures the vendored client can let through unwrapped.
+_TRANSPORT_ERRORS = (aiohttp.ClientError, TimeoutError)
 
-class AlulaCoordinator(DataUpdateCoordinator["AlarmPanel"]):
-    """Polls the Alula REST API and refreshes zone state via WebSocket."""
+type AlulaConfigEntry = ConfigEntry[AlulaCoordinator]
+
+
+class AlulaCoordinator(DataUpdateCoordinator[AlarmPanel]):
+    """Polls the Alula REST API for arm state and the WebSocket for zones."""
+
+    config_entry: AlulaConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
-        client: "AlulaClient",
-        panel_id: str | None = None,
-        scan_interval: int = DEFAULT_SCAN_INTERVAL,
+        config_entry: AlulaConfigEntry,
+        client: AlulaClient,
     ) -> None:
+        """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=scan_interval),
+            update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
         )
-        self._client = client
-        self._panel_id = panel_id
-        self._client.on_arm_state_change = self._on_arm_state_change
+        self.client = client
+        self._panel_id: str | None = config_entry.data.get(CONF_PANEL_ID) or None
+        # Zones that failed to load once are not fatal: arm state still works.
+        self.zone_error: str | None = None
+        client.on_arm_state_change = self._on_arm_state_change
 
+    @callback
     def _on_arm_state_change(self) -> None:
-        """Called by the client when a keypad push indicates an arm state transition."""
-        self.hass.async_create_task(self.async_request_refresh())
+        """Refresh soon after a keypad push reports an arm-state transition."""
+        self.config_entry.async_create_task(
+            self.hass, self.async_request_refresh(), "alula arm state refresh"
+        )
 
-    async def _async_update_data(self) -> "AlarmPanel":
-        """Fetch fresh panel + zone data."""
+    async def _async_login(self) -> None:
+        """Log in with the stored credentials, mapping errors for HA."""
         try:
-            # Poll arm state via REST (also caches panel ID needed for WS)
-            panel = await self._client.get_panel_status(panel_id=self._panel_id)
-
-            # Ensure WebSocket is up (zone state + arm/disarm commands)
-            if not self._client.ws_connected:
-                await self._client.connect_ws()
-
-            # Refresh zone state via WebSocket
-            zones = await self._client.fetch_zone_statuses(device_id=panel.id)
-            panel.zones = zones
-
-            return panel
-
+            await self.client.login(
+                self.config_entry.data[CONF_USERNAME],
+                self.config_entry.data[CONF_PASSWORD],
+            )
         except AlulaAuthError as err:
-            raise UpdateFailed(f"Alula authentication failed: {err}") from err
-        except AlulaApiError as err:
-            raise UpdateFailed(f"Alula API error: {err}") from err
-        except Exception as err:
-            raise UpdateFailed(f"Unexpected error: {err}") from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (AlulaApiError, *_TRANSPORT_ERRORS) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err) or type(err).__name__},
+            ) from err
+
+    async def _async_setup(self) -> None:
+        """Log in once before the first refresh."""
+        await self._async_login()
+
+    async def _async_update_data(self) -> AlarmPanel:
+        """Fetch the panel arm state, then (best effort) zone state."""
+        try:
+            panel = await self._fetch_panel()
+        except AlulaAuthError:
+            # The refresh token expired or was revoked (a cause of the upstream
+            # "stops responding" reports). Log in again once with the stored
+            # credentials before asking the user to re-authenticate.
+            _LOGGER.debug("Alula token rejected; logging in again")
+            await self._async_login()
+            try:
+                panel = await self._fetch_panel()
+            except AlulaAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                ) from err
+
+        await self._async_update_zones(panel)
+        return panel
+
+    async def _fetch_panel(self) -> AlarmPanel:
+        try:
+            return await self.client.get_panel_status(panel_id=self._panel_id)
+        except AlulaAuthError:
+            raise
+        except (AlulaApiError, *_TRANSPORT_ERRORS) as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err) or type(err).__name__},
+            ) from err
+
+    async def _async_update_zones(self, panel: AlarmPanel) -> None:
+        """Attach zone state to ``panel`` without failing the whole update.
+
+        Some panels (e.g. Connect+) nak zone requests; arm/disarm must keep
+        working regardless, so zone errors only keep the previous zone list.
+        """
+        if getattr(self.client, "zones_supported", None) is False:
+            panel.zones = []
+            self.zone_error = "unsupported"
+            return
+        try:
+            if not self.client.ws_connected:
+                await self.client.connect_ws()
+            panel.zones = await self.client.fetch_zone_statuses(device_id=panel.id)
+            self.zone_error = None
+        except (AlulaApiError, AlulaAuthError, *_TRANSPORT_ERRORS) as err:
+            if self.zone_error is None:
+                _LOGGER.warning("Could not refresh Alula zone state: %s", err)
+            self.zone_error = str(err) or type(err).__name__
+            panel.zones = list(self.data.zones) if self.data else []
