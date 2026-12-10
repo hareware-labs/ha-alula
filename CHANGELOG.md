@@ -6,7 +6,7 @@ All notable changes to this fork are documented here. The format follows [Keep a
 
 ## [0.1.2.1]
 
-First release of this fork. Changes are relative to upstream `pyalula` 0.1.2.
+First release of this fork. Changes are relative to upstream [pschorf/ha-alula](https://github.com/pschorf/ha-alula) v0.1.1.
 
 ### Added
 - Ready to arm, low battery and system trouble binary sensors from the panel's partition status.
