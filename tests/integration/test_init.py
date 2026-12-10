@@ -220,6 +220,24 @@ async def test_migrate_legacy_entry_duplicate_account(
     assert legacy.minor_version == 2
 
 
+async def test_migrate_normalizes_legacy_unique_id(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Upstream stored ``username.lower()`` without strip(); migration fixes it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+        unique_id=f" {USERNAME.lower()} ",
+        version=1,
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.unique_id == USERNAME.lower()
+    assert entry.minor_version == 2
+
+
 async def test_migrate_from_future_version_fails(
     hass: HomeAssistant, mock_client: MagicMock
 ) -> None:

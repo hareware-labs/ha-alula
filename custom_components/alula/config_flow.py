@@ -31,10 +31,16 @@ from .const import (
     CONF_CODE_SALT,
     CONF_PANEL_ID,
     DOMAIN,
+    normalize_unique_id,
 )
 from .coordinator import AlulaConfigEntry
 from .local_code import hash_code, is_valid_code
-from .pyalula import AlulaApiError, AlulaAuthError, AlulaClient
+from .pyalula import (
+    AlulaApiError,
+    AlulaAuthError,
+    AlulaClient,
+    AlulaPanelNotFoundError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,21 +78,27 @@ def _normalize(user_input: Mapping[str, Any]) -> dict[str, Any]:
     return data
 
 
-async def _async_validate_login(username: str, password: str) -> str | None:
-    """Try to log in; return an error key, or None on success."""
+async def _async_validate_login(
+    username: str, password: str, panel_id: str | None = None
+) -> dict[str, str]:
+    """Try to log in (and find ``panel_id``, if given); return form errors."""
     client = AlulaClient()
     try:
         await client.login(username, password)
+        if panel_id:
+            await client.get_panel_status(panel_id=panel_id)
     except AlulaAuthError:
-        return "invalid_auth"
+        return {"base": "invalid_auth"}
+    except AlulaPanelNotFoundError:
+        return {CONF_PANEL_ID: "panel_not_found"}
     except (AlulaApiError, aiohttp.ClientError, TimeoutError):
-        return "cannot_connect"
+        return {"base": "cannot_connect"}
     except Exception:
         _LOGGER.exception("Unexpected error during Alula login")
-        return "unknown"
+        return {"base": "unknown"}
     finally:
         await client.close()
-    return None
+    return {}
 
 
 class AlulaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -108,17 +120,16 @@ class AlulaConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             data = _normalize(user_input)
-            await self.async_set_unique_id(data[CONF_USERNAME].lower())
+            await self.async_set_unique_id(normalize_unique_id(data[CONF_USERNAME]))
             self._abort_if_unique_id_configured()
             if not (
-                error := await _async_validate_login(
-                    data[CONF_USERNAME], data[CONF_PASSWORD]
+                errors := await _async_validate_login(
+                    data[CONF_USERNAME], data[CONF_PASSWORD], data.get(CONF_PANEL_ID)
                 )
             ):
                 return self.async_create_entry(
                     title=f"Alula ({data[CONF_USERNAME]})", data=data
                 )
-            errors["base"] = error
 
         return self.async_show_form(
             step_id="user",
@@ -144,11 +155,11 @@ class AlulaConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             password = user_input[CONF_PASSWORD]
-            if not (error := await _async_validate_login(username, password)):
+            # Panel already in use: only the password is being checked here.
+            if not (errors := await _async_validate_login(username, password)):
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: password}
                 )
-            errors["base"] = error
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -165,11 +176,15 @@ class AlulaConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             data = _normalize(user_input)
-            await self.async_set_unique_id(data[CONF_USERNAME].lower())
-            self._abort_if_unique_id_mismatch(reason="wrong_account")
+            # Entries migrated from upstream may have no unique_id (a duplicate
+            # of another entry's account) or one stored without strip().
+            if entry.unique_id is not None and normalize_unique_id(
+                entry.unique_id
+            ) != normalize_unique_id(data[CONF_USERNAME]):
+                return self.async_abort(reason="wrong_account")
             if not (
-                error := await _async_validate_login(
-                    data[CONF_USERNAME], data[CONF_PASSWORD]
+                errors := await _async_validate_login(
+                    data[CONF_USERNAME], data[CONF_PASSWORD], data.get(CONF_PANEL_ID)
                 )
             ):
                 if CONF_PANEL_ID not in data:
@@ -181,7 +196,6 @@ class AlulaConfigFlow(ConfigFlow, domain=DOMAIN):
                         entry, data={**new_data, **data}
                     )
                 return self.async_update_reload_and_abort(entry, data_updates=data)
-            errors["base"] = error
 
         return self.async_show_form(
             step_id="reconfigure",

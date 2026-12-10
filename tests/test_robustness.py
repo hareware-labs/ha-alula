@@ -699,3 +699,120 @@ def test_scrub_masks_tokens_in_urls():
     c._access_token = TOKEN
     assert c._scrub(f"wss://x/ws/v1?access_token={TOKEN}") == "wss://x/ws/v1?access_token=***"
     assert c._scrub("access_token=someOtherToken&x=1") == "access_token=***&x=1"
+
+
+# --- 6. review fixes -------------------------------------------------------------
+
+async def test_command_waits_for_handshake_to_finish(fast):
+    """ws_connected is False mid-handshake; a command waits for ready + subscribe."""
+    c, session = make_client(connect_plus)
+
+    async def no_ready(url, **kw):
+        ws = FakeServerWS(connect_plus, send_ready=False)
+        session.sockets.append(ws)
+        return ws
+
+    session.ws_connect = no_ready
+    connect = asyncio.create_task(c.connect_ws())
+    await settle()
+    assert c._ws is not None and not c.ws_connected  # socket open, not ready
+    arm = asyncio.create_task(c.arm("away"))
+    await settle()
+    ws = session.sockets[0]
+    assert "partitionArmingLevelChange" not in ws.sent_cmds()
+
+    ws.queue.put_nowait(READY)
+    await asyncio.wait_for(connect, 1)
+    await asyncio.wait_for(arm, 1)
+    assert len(session.sockets) == 1
+    cmds_sent = ws.sent_cmds()
+    assert cmds_sent[-1] == "partitionArmingLevelChange"
+    first_cmd = next(i for i, m in enumerate(ws.sent) if "send" in m)
+    assert all("subscribe" in m for m in ws.sent[:first_cmd])
+    assert len([m for m in ws.sent if "subscribe" in m]) == 3
+    await c.close()
+
+
+async def test_partition_status_cleared_when_socket_dies(fast):
+    c, session = make_client(connect_plus)
+    await c.connect_ws()
+    await c.fetch_zone_statuses()
+    assert c.partition_status is not None
+    session.sockets[0].drop()
+    await settle()
+    assert c.partition_status is None
+
+
+async def test_partition_status_cleared_on_close(fast):
+    c, _ = make_client(connect_plus)
+    await c.connect_ws()
+    await c.fetch_zone_statuses()
+    assert c.partition_status is not None
+    await c.close()
+    assert c.partition_status is None
+
+
+async def test_partition_status_cleared_when_poll_gets_no_reply(fast):
+    answer = {"on": True}
+
+    def responder(inner):
+        if (inner["cmdrsp"] == "requestMfd"
+                and inner["payload"][0]["name"] == "partitionStatus" and not answer["on"]):
+            return []
+        return connect_plus(inner)
+
+    c, _ = make_client(responder)
+    await c.connect_ws()
+    await c.fetch_zone_statuses()
+    assert c.partition_status is not None
+    answer["on"] = False
+    await c.fetch_zone_statuses()
+    assert c.partition_status is None
+    await c.close()
+
+
+async def test_stale_partition_status_is_not_reported(fast, monkeypatch):
+    c, _ = make_client(connect_plus)
+
+    async def fake_get(url):
+        return {"data": [{"id": PANEL, "attributes": {"armingLevel": "disarm"}}]}
+
+    monkeypatch.setattr(c, "_get", fake_get)
+    await c.connect_ws()
+    await c.fetch_zone_statuses()
+    assert c.partition_status is not None
+    # Age the snapshot past the freshness window (no reply since).
+    c._partition_statuses[0].received_at -= c.partition_status_max_age + 1
+    assert c.partition_status is None
+    panel = await c.get_panel_status()
+    assert panel.partition_status is None
+    await c.close()
+
+
+def test_partition_status_freshness():
+    ps = PartitionStatus(in_exit_delay=True)
+    assert ps.is_fresh(60)
+    old = PartitionStatus(in_exit_delay=True, received_at=time.monotonic() - 120)
+    assert not old.is_fresh(60)
+
+
+async def test_unknown_panel_id_raises(monkeypatch):
+    from pyalula import AlulaPanelNotFoundError
+
+    c = AlulaClient()
+    c._access_token = TOKEN
+    c._token_expires_at = time.monotonic() + 3600
+
+    async def fake_get(url):
+        return {"data": [
+            {"id": "p1", "attributes": {"friendlyName": "A", "armingLevel": "away"}},
+            {"id": "p2", "attributes": {"friendlyName": "B", "armingLevel": "stay"}},
+        ]}
+
+    monkeypatch.setattr(c, "_get", fake_get)
+    with pytest.raises(AlulaPanelNotFoundError) as exc:
+        await c.get_panel_status(panel_id="p3-typo")
+    assert isinstance(exc.value, AlulaApiError)
+    assert c._panel_id is None
+    assert (await c.get_panel_status(panel_id="p2")).id == "p2"
+    assert (await c.get_panel_status()).id == "p1"  # default: first panel

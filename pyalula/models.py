@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -15,14 +16,31 @@ class ArmState(str, Enum):
     ARMED_AWAY = "away"
     ARMED_NIGHT = "night"
     TRIGGERED = "triggered"
+    # armingLevel missing or not one we know: never guess "disarmed"
+    UNKNOWN = "unknown"
 
     @classmethod
-    def from_api(cls, value: str) -> ArmState:
-        """Parse armingLevel string from the REST API."""
-        try:
-            return cls(value.lower())
-        except ValueError:
-            return cls.DISARMED
+    def from_api(cls, value: object) -> ArmState:
+        """Parse armingLevel string from the REST API (unknown -> UNKNOWN)."""
+        if isinstance(value, str):
+            try:
+                state = cls(value.strip().lower())
+            except ValueError:
+                state = None
+            if state is not None and state is not cls.UNKNOWN:
+                return state
+        key = repr(value)[:50]
+        if key not in _WARNED_ARM_LEVELS:
+            _WARNED_ARM_LEVELS.add(key)
+            _LOGGER.warning(
+                "Unrecognised Alula armingLevel %s; reporting the arm state as unknown",
+                key,
+            )
+        return cls.UNKNOWN
+
+
+# armingLevel values already warned about (log each once per process)
+_WARNED_ARM_LEVELS: set[str] = set()
 
 
 class ZoneType(str, Enum):
@@ -116,12 +134,27 @@ class PartitionStatus:
     supervisory_zones: bool = False
     arming_protest: bool = False
     raw: dict = field(default_factory=dict, repr=False)
+    # time.monotonic() when the panel sent this snapshot
+    received_at: float = field(default_factory=time.monotonic)
 
     @classmethod
-    def from_mfd(cls, index: int, value: dict) -> PartitionStatus:
+    def from_mfd(
+        cls, index: int, value: dict, received_at: float | None = None
+    ) -> PartitionStatus:
         """Parse one ``items[]`` entry value, e.g. ``{"inExitDelay": false, ...}``."""
         flags = {attr: bool(value.get(key, False)) for key, attr in _PARTITION_STATUS_FIELDS.items()}
-        return cls(index=index, raw=value, **flags)
+        if received_at is None:
+            received_at = time.monotonic()
+        return cls(index=index, raw=value, received_at=received_at, **flags)
+
+    @property
+    def age(self) -> float:
+        """Seconds since the panel sent this snapshot."""
+        return time.monotonic() - self.received_at
+
+    def is_fresh(self, max_age: float) -> bool:
+        """True if this snapshot is at most ``max_age`` seconds old."""
+        return self.age <= max_age
 
     @property
     def is_arming(self) -> bool:
@@ -153,7 +186,7 @@ class AlarmPanel:
     def from_api(cls, data: dict, zones: list[Zone] | None = None) -> AlarmPanel:
         """Parse panel from REST GET /rest/v1/devices response data item."""
         attrs = data.get("attributes", data)
-        raw_arming = attrs.get("armingLevel", "disarm")
+        raw_arming = attrs.get("armingLevel")
         _LOGGER.debug("REST armingLevel raw value: %r", raw_arming)
         arm_state = ArmState.from_api(raw_arming)
         _LOGGER.debug("REST arm_state parsed: %s", arm_state)

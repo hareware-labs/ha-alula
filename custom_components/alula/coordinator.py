@@ -20,6 +20,9 @@ _LOGGER = logging.getLogger(__name__)
 # Network-level failures the vendored client can let through unwrapped.
 _TRANSPORT_ERRORS = (aiohttp.ClientError, TimeoutError)
 
+# partitionStatus snapshots older than about two polls are ignored.
+PARTITION_STATUS_MAX_AGE = 2 * DEFAULT_SCAN_INTERVAL
+
 type AlulaConfigEntry = ConfigEntry[AlulaCoordinator]
 
 
@@ -47,6 +50,7 @@ class AlulaCoordinator(DataUpdateCoordinator[AlarmPanel]):
         # Zones that failed to load once are not fatal: arm state still works.
         self.zone_error: str | None = None
         client.on_arm_state_change = self._on_arm_state_change
+        client.partition_status_max_age = PARTITION_STATUS_MAX_AGE
 
     @callback
     def _on_arm_state_change(self) -> None:
@@ -55,13 +59,17 @@ class AlulaCoordinator(DataUpdateCoordinator[AlarmPanel]):
             self.hass, self.async_request_refresh(), "alula arm state refresh"
         )
 
+    async def async_relogin(self) -> None:
+        """Log in again with the stored credentials (library errors unmapped)."""
+        await self.client.login(
+            self.config_entry.data[CONF_USERNAME],
+            self.config_entry.data[CONF_PASSWORD],
+        )
+
     async def _async_login(self) -> None:
         """Log in with the stored credentials, mapping errors for HA."""
         try:
-            await self.client.login(
-                self.config_entry.data[CONF_USERNAME],
-                self.config_entry.data[CONF_PASSWORD],
-            )
+            await self.async_relogin()
         except AlulaAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="auth_failed"

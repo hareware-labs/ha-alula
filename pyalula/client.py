@@ -23,6 +23,7 @@ from .const import (
     ARM_LEVEL_NAMES,
     COMMAND_TIMEOUT,
     PARTITION_COUNT,
+    PARTITION_STATUS_MAX_AGE,
     ARM_LEVEL_DISARM,
     ARM_LEVEL_NIGHT,
     ARM_LEVEL_STAY,
@@ -80,7 +81,17 @@ _ARM_MODE_MAP: dict[str, int] = {
 
 
 class AlulaAuthError(Exception):
-    """Invalid credentials or expired token."""
+    """Invalid credentials or expired token.
+
+    ``command_not_sent`` is True when the error was raised while preparing an
+    arm/disarm command (token refresh / connect), i.e. before anything was
+    sent to the panel, so the command can safely be retried after logging in
+    again. False (the default) means "unknown": do not resend.
+    """
+
+    def __init__(self, *args: Any, command_not_sent: bool = False) -> None:
+        super().__init__(*args)
+        self.command_not_sent = command_not_sent
 
 
 class _Unauthorized(AlulaAuthError):
@@ -89,6 +100,17 @@ class _Unauthorized(AlulaAuthError):
 
 class AlulaApiError(Exception):
     """Unexpected API / network error."""
+
+
+class AlulaPanelNotFoundError(AlulaApiError):
+    """The requested panel id is not on this account."""
+
+
+class AlulaCommandTimeout(AlulaApiError):
+    """The panel did not acknowledge a command within COMMAND_TIMEOUT.
+
+    The command may or may not have taken effect: re-poll the arm state.
+    """
 
 
 class AlulaCommandError(AlulaApiError):
@@ -182,6 +204,8 @@ class AlulaClient:
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ws_task: asyncio.Task | None = None
         self._ws_ready: asyncio.Event = asyncio.Event()
+        # True only once the handshake (ready + subscriptions) has finished
+        self._ws_live = False
 
         # Token state
         self._access_token: str | None = None
@@ -225,20 +249,26 @@ class AlulaClient:
         self.keypad_supported: bool | None = None
         self._partition_silent_polls = 0
         self._partition_statuses: dict[int, PartitionStatus] = {}
+        # Snapshots older than this (seconds) are treated as absent. Set it to
+        # about twice your poll interval.
+        self.partition_status_max_age: float = PARTITION_STATUS_MAX_AGE
 
         # Optional callback fired when keypad indicates an arm state transition
         self.on_arm_state_change: callable | None = None
 
     @property
     def ws_connected(self) -> bool:
-        """Whether the WebSocket is open *and* its receive loop is running.
+        """Whether the WebSocket is open, ready *and* its receive loop is running.
 
         A socket whose receive loop has exited (server close, heartbeat
         timeout, network error) counts as disconnected even if aiohttp has not
         flagged it closed yet, so callers reconnect instead of writing into it.
+        A socket still in its handshake (before "ready" and the subscriptions)
+        is not connected yet either.
         """
         return (
-            self._ws is not None
+            self._ws_live
+            and self._ws is not None
             and not self._ws.closed
             and self._ws_task is not None
             and not self._ws_task.done()
@@ -246,8 +276,15 @@ class AlulaClient:
 
     @property
     def partition_status(self) -> PartitionStatus | None:
-        """Latest partitionStatus for partition 1 (index 0), if the panel sent one."""
-        return self._partition_statuses.get(0)
+        """Latest partitionStatus for partition 1 (index 0), if fresh.
+
+        None if the panel never sent one, the last poll got no reply, the
+        socket was lost since, or it is older than ``partition_status_max_age``.
+        """
+        status = self._partition_statuses.get(0)
+        if status is None or not status.is_fresh(self.partition_status_max_age):
+            return None
+        return status
 
     # ------------------------------------------------------------------
     # Context manager
@@ -406,11 +443,17 @@ class AlulaClient:
         if not items:
             raise AlulaApiError("No panels found on this account")
 
-        # If caller specified a panel_id, find it; otherwise use the first
-        panel_data = next(
-            (d for d in items if str(d.get("id")) == panel_id),
-            items[0],
-        )
+        # If caller specified a panel_id, it must exist; otherwise use the first
+        if panel_id:
+            panel_data = next(
+                (d for d in items if str(d.get("id")) == str(panel_id)), None
+            )
+            if panel_data is None:
+                raise AlulaPanelNotFoundError(
+                    f"Panel ID not found on this account ({len(items)} panel(s) available)"
+                )
+        else:
+            panel_data = items[0]
         self._panel_id = str(panel_data["id"])
         zones = list(self._zones.values())
         panel = AlarmPanel.from_api(panel_data, zones=zones)
@@ -528,6 +571,7 @@ class AlulaClient:
 
         if self._closing or self._ws is not ws:
             raise AlulaApiError("Alula WebSocket closed while connecting")
+        self._ws_live = True
         _LOGGER.debug("Alula WebSocket connected and subscribed")
 
     async def _wait_ready(self, task: asyncio.Task) -> None:
@@ -596,7 +640,9 @@ class AlulaClient:
             _LOGGER.warning(
                 "Alula WebSocket connection lost (%s); will reconnect on next use", reason
             )
+        self._ws_live = False
         self._ws_ready.clear()
+        self._partition_statuses.clear()
         self._fail_pending("Alula WebSocket connection lost")
 
     async def _teardown_ws(self, reason: str) -> None:
@@ -604,7 +650,9 @@ class AlulaClient:
         task, ws = self._ws_task, self._ws
         self._ws_task = None
         self._ws = None
+        self._ws_live = False
         self._ws_ready.clear()
+        self._partition_statuses.clear()
         self._fail_pending(reason)
         if task is not None and not task.done() and task is not asyncio.current_task():
             task.cancel()
@@ -803,7 +851,9 @@ class AlulaClient:
                     index = int(entry.get("index", 0))
                 except (TypeError, ValueError):
                     continue
-                self._partition_statuses[index] = PartitionStatus.from_mfd(index, value)
+                self._partition_statuses[index] = PartitionStatus.from_mfd(
+                    index, value, received_at=time.monotonic()
+                )
                 self.partition_status_supported = True
                 self._partition_silent_polls = 0
 
@@ -961,6 +1011,10 @@ class AlulaClient:
     def _learn_partition_support(
         self, reply: asyncio.Future | None, data: asyncio.Future | None
     ) -> None:
+        if reply is not None and not data.done():
+            # Asked but not answered this poll: the old snapshot is no longer
+            # current (it might still say "exit delay" long after it ended).
+            self._partition_statuses.pop(0, None)
         if reply is None or data.done() or self.partition_status_supported is not None:
             return
         if _is_unsupported_nak(reply):
@@ -1001,6 +1055,7 @@ class AlulaClient:
         :param no_entry_delay: bypass entry delay
         :param partitions: 1-based partition numbers to arm (default: [1])
         :raises AlulaCommandError: if the panel rejects the command
+        :raises AlulaCommandTimeout: if the panel does not reply in time
         """
         level = _ARM_MODE_MAP.get(mode.lower())
         if level is None or level == ARM_LEVEL_DISARM:
@@ -1012,6 +1067,8 @@ class AlulaClient:
                 level, user_number, silent, no_entry_delay, device_id, partitions
             )
         except AlulaCommandError as err:
+            # Only a nak means "not done"; a timeout (AlulaCommandTimeout) may
+            # have armed the panel, so never follow it with a second command.
             if not err.unsupported:
                 raise
             _LOGGER.debug("partitionArmingLevelChange unsupported; using legacy writeMfd")
@@ -1033,6 +1090,7 @@ class AlulaClient:
         :param pin: optional user PIN ('1234' or ['1','2','3','4']); only used
             for the legacy fallback
         :raises AlulaCommandError: if the panel rejects the command
+        :raises AlulaCommandTimeout: if the panel does not reply in time
         """
         try:
             await self._send_partition_arming_level(
@@ -1048,14 +1106,17 @@ class AlulaClient:
     # Command senders
     # ------------------------------------------------------------------
 
-    async def _send_command(self, inner: dict, timeout: float = COMMAND_TIMEOUT) -> dict | None:
+    async def _send_command(self, inner: dict, timeout: float | None = None) -> dict | None:
         """Send a device.helix command and wait for the panel's ack/nak.
 
         Returns the ack payload, or None if no reply arrived in time (the
         command may still have taken effect; callers should re-poll state).
+        Use ``_send_confirmed`` for commands where no reply is a failure.
 
         :raises AlulaCommandError: on ``nak``
         """
+        if timeout is None:
+            timeout = COMMAND_TIMEOUT
         request_id = inner.setdefault("requestId", str(uuid.uuid4()))
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending_commands[request_id] = fut
@@ -1075,6 +1136,24 @@ class AlulaClient:
             raise AlulaCommandError(f"Panel rejected {inner.get('cmdrsp')}: {text}", reasons)
         return reply
 
+    async def _send_confirmed(self, inner: dict) -> dict:
+        """``_send_command`` that raises AlulaCommandTimeout when unanswered."""
+        reply = await self._send_command(inner)
+        if reply is None:
+            raise AlulaCommandTimeout(
+                f"Panel did not confirm {inner.get('cmdrsp')} within {COMMAND_TIMEOUT}s; "
+                "check the arm state"
+            )
+        return reply
+
+    async def _connect_for_command(self) -> None:
+        """Ensure the WebSocket; an auth error here means nothing was sent."""
+        try:
+            await self._ensure_ws()
+        except AlulaAuthError as err:
+            err.command_not_sent = True
+            raise
+
     async def _send_partition_arming_level(
         self,
         level: int,
@@ -1087,7 +1166,7 @@ class AlulaClient:
         dev_id = device_id or self._panel_id
         if not dev_id:
             raise AlulaApiError("Panel ID unknown — call get_panel_status() first")
-        await self._ensure_ws()
+        await self._connect_for_command()
 
         wanted = set(partitions or [1])
         mask = [(i + 1) in wanted for i in range(PARTITION_COUNT)]
@@ -1106,7 +1185,7 @@ class AlulaClient:
                 "silentProtest": False,
             },
         }
-        await self._send_command(inner)
+        await self._send_confirmed(inner)
         _LOGGER.debug("Panel accepted partitionArmingLevelChange %s", ARM_LEVEL_NAMES[level])
 
     async def _send_disarm_with_code(
@@ -1120,7 +1199,7 @@ class AlulaClient:
         dev_id = device_id or self._panel_id
         if not dev_id:
             raise AlulaApiError("Panel ID unknown — call get_panel_status() first")
-        await self._ensure_ws()
+        await self._connect_for_command()
 
         pin_digits = list(pin) if isinstance(pin, str) else [str(d) for d in pin]
         inner = {
@@ -1133,7 +1212,7 @@ class AlulaClient:
                 "pin": pin_digits,
             },
         }
-        await self._send_command(inner)
+        await self._send_confirmed(inner)
 
     async def _send_arming_level(
         self,
@@ -1147,7 +1226,7 @@ class AlulaClient:
         dev_id = device_id or self._panel_id
         if not dev_id:
             raise AlulaApiError("Panel ID unknown — call get_panel_status() first")
-        await self._ensure_ws()
+        await self._connect_for_command()
 
         inner = {
             "deviceId": dev_id,
@@ -1161,10 +1240,12 @@ class AlulaClient:
                     "noEntryDelay": no_entry_delay,
                 },
             }],
-            # Preserve the original behaviour: legacy writes carry the API user id.
-            "requestId": self._user_id or str(uuid.uuid4()),
+            # A fresh id per command: the panel echoes it in its ack/nak, and a
+            # shared id (the API user id, as before) let concurrent writes
+            # resolve each other's replies.
+            "requestId": str(uuid.uuid4()),
         }
-        await self._send_command(inner)
+        await self._send_confirmed(inner)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -1211,10 +1292,13 @@ class AlulaClient:
         return out
 
     async def _ensure_ws(self) -> None:
-        """Connect the WebSocket if it isn't open and healthy (reconnects a dead one)."""
-        await self._maybe_refresh_token()
-        if not self.ws_connected:
-            await self.connect_ws()
+        """Connect the WebSocket if it isn't open and healthy (reconnects a dead one).
+
+        Goes through connect_ws(), which refreshes the token and serializes on
+        the connect lock, so a command never runs during another caller's
+        handshake.
+        """
+        await self.connect_ws()
 
     async def _ws_send(self, msg: dict) -> None:
         ws = self._ws

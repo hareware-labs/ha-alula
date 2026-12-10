@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -29,7 +30,9 @@ from custom_components.alula.pyalula import (
     AlarmPanel,
     AlulaAuthError,
     AlulaCommandError,
+    AlulaCommandTimeout,
     ArmState,
+    PartitionStatus,
 )
 
 from .conftest import PANEL_ID
@@ -129,16 +132,79 @@ async def test_nak_raises_home_assistant_error(
 async def test_auth_error_on_command_starts_reauth(
     hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
 ) -> None:
-    """An auth error while commanding asks the user to re-authenticate."""
-    mock_client.disarm.side_effect = AlulaAuthError("expired")
+    """Auth error while commanding: re-login first; reauth only if that fails."""
+    mock_client.disarm.side_effect = AlulaAuthError("expired", command_not_sent=True)
+    mock_client.login.side_effect = AlulaAuthError("password changed")
     with pytest.raises(HomeAssistantError) as exc_info:
         await _call(hass, SERVICE_ALARM_DISARM)
     assert exc_info.value.translation_key == "auth_failed"
+    assert mock_client.login.await_count == 2  # setup + one re-login attempt
+    assert mock_client.disarm.await_count == 1  # no retry without a session
     await hass.async_block_till_done()
     assert any(
         f["context"]["source"] == "reauth"
         for f in hass.config_entries.flow.async_progress()
     )
+
+
+async def test_auth_error_on_command_relogs_in_and_retries(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """A rejected refresh token (password still fine) re-logs in and retries once."""
+    mock_client.disarm.side_effect = [
+        AlulaAuthError("refresh rejected", command_not_sent=True),
+        None,
+    ]
+    await _call(hass, SERVICE_ALARM_DISARM)
+    assert mock_client.login.await_count == 2
+    assert mock_client.disarm.await_count == 2
+    await hass.async_block_till_done()
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_auth_error_after_possible_send_is_not_retried(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """If the command may have reached the panel, it is never sent twice."""
+    mock_client.arm.side_effect = AlulaAuthError("expired")
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call(hass, SERVICE_ALARM_ARM_AWAY)
+    assert exc_info.value.translation_key == "command_unconfirmed"
+    assert mock_client.login.await_count == 2
+    assert mock_client.arm.await_count == 1
+    await hass.async_block_till_done()
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_command_timeout_is_not_success(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """No ack from the panel surfaces as an error, and state is still refreshed."""
+    mock_client.arm.side_effect = AlulaCommandTimeout("no reply")
+    polls = mock_client.get_panel_status.await_count
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call(hass, SERVICE_ALARM_ARM_AWAY)
+    assert exc_info.value.translation_key == "command_unconfirmed"
+    assert exc_info.value.translation_domain == DOMAIN
+    # (HA drops the trailing period when rendering the translated message.)
+    assert str(exc_info.value).rstrip(".") == (
+        "The panel did not confirm the command. Check the alarm state"
+    )
+    await hass.async_block_till_done()
+    assert mock_client.get_panel_status.await_count > polls
+
+
+async def test_unknown_arm_state_is_unknown(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    panel_state: AlarmPanel,
+    config_entry: MockConfigEntry,
+) -> None:
+    """An armingLevel we don't recognise is shown as unknown, not disarmed."""
+    panel_state.arm_state = ArmState.UNKNOWN
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == "unknown"
 
 
 class TestLocalCode:
@@ -250,3 +316,28 @@ async def test_zones_unsupported_still_refreshes_partition_status(
     await hass.async_block_till_done()
     assert mock_client.fetch_zone_statuses.await_count >= 1
     assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMING
+
+
+@pytest.mark.parametrize(
+    ("arm_state", "expected"),
+    [
+        (ArmState.DISARMED, AlarmControlPanelState.DISARMED),
+        (ArmState.ARMED_AWAY, AlarmControlPanelState.ARMED_AWAY),
+    ],
+)
+async def test_stale_partition_status_is_ignored(
+    hass: HomeAssistant,
+    mock_client,
+    panel_state: AlarmPanel,
+    config_entry: MockConfigEntry,
+    arm_state: ArmState,
+    expected: AlarmControlPanelState,
+) -> None:
+    """A stale exit-delay/alarm snapshot never overrides the REST state."""
+    panel_state.arm_state = arm_state
+    mock_client.partition_status = PartitionStatus(
+        in_exit_delay=True, alarm_zones=True, received_at=time.monotonic() - 3600
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == expected

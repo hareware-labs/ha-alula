@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
@@ -69,7 +69,8 @@ async def async_get_config_entry_diagnostics(
     if panel is not None:
         panel_info = {
             "id": panel.id,
-            "name": panel.name,
+            # The panel's friendly name often names the home or the owner.
+            "name": REDACTED,
             "arm_state": panel.arm_state.value,
             "zone_count": len(panel.zones),
             "zones": [

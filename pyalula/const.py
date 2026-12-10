@@ -55,6 +55,8 @@ WS_RESPONSE_TIMEOUT = 5    # seconds, wait for panel push after zone request
 WS_HEARTBEAT = 30          # seconds between WebSocket pings; no pong in half that = dead socket
 TOKEN_REFRESH_BUFFER = 300  # refresh token this many seconds before expiry
 COMMAND_TIMEOUT = 10        # seconds, wait for panel ack/nak after an arm/disarm command
+# A partitionStatus snapshot older than this is ignored (about 2x a 30 s poll)
+PARTITION_STATUS_MAX_AGE = 60
 
 # -------------------------------------------------------------------
 # Partition arming (what the official Alula Security app sends)
