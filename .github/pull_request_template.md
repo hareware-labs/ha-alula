@@ -13,5 +13,6 @@
 - [ ] If `pyalula/` changed: ran `scripts/vendor_pyalula.sh` and committed both copies
 - [ ] `CHANGELOG.md` updated under **Unreleased** (if users would notice)
 - [ ] README updated (if behavior or options changed)
+- [ ] New UI text added to `strings.json` and copied to `translations/en.json`
 - [ ] No tokens, PINs, email addresses or account/panel IDs in code, tests or logs
 - [ ] AI disclosure: this PR was / was not written with AI tools (if it was, name the tool and which parts)

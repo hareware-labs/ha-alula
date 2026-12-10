@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="custom_components/alula/brand/logo@2x.png" alt="Alula" width="256">
+  <img src="custom_components/alula/brand/logo@2x.png" alt="Alula logo" width="256">
 </p>
 
 # Alula for Home Assistant
 
-Control Alula alarm panels (Connect+, Helix) from Home Assistant through the Alula cloud.
+Arm, disarm and monitor Alula alarm panels (Connect+, Helix) from Home Assistant through the Alula cloud.
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hareware-labs/ha-alula)
 [![GitHub release](https://img.shields.io/github/v/release/hareware-labs/ha-alula)](https://github.com/hareware-labs/ha-alula/releases)
@@ -16,9 +16,9 @@ Control Alula alarm panels (Connect+, Helix) from Home Assistant through the Alu
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=alula)
 
 > [!NOTE]
-> This is a maintained fork of [pschorf/ha-alula](https://github.com/pschorf/ha-alula). It adds arm/disarm support for Connect+ panels. See [Relationship to upstream](#relationship-to-upstream).
+> This is a maintained fork of [pschorf/ha-alula](https://github.com/pschorf/ha-alula). It adds arm and disarm for Connect+ panels. See [Relationship to upstream](#relationship-to-upstream).
 
-![Alarm panel card](docs/images/alarm-panel-card.png)
+![Alarm panel card in Home Assistant showing the Alula panel with arm and disarm buttons](docs/images/alarm-panel-card.png)
 
 ## Contents
 
@@ -26,6 +26,7 @@ Control Alula alarm panels (Connect+, Helix) from Home Assistant through the Alu
 - [Supported panels](#supported-panels)
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [Options: alarm code](#options-alarm-code)
 - [Entities](#entities)
 - [Actions](#actions)
 - [Automation example](#automation-example)
@@ -33,50 +34,45 @@ Control Alula alarm panels (Connect+, Helix) from Home Assistant through the Alu
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
 - [Relationship to upstream](#relationship-to-upstream)
-- [Contributing](#contributing)
-- [Credits](#credits)
-- [Disclaimer](#disclaimer)
-- [License](#license)
+- [Contributing](#contributing) · [Credits](#credits) · [Disclaimer](#disclaimer) · [License](#license)
 
 ## Features
 
 | Feature | Status |
 |---|---|
-| Arm home, arm away, disarm | Tested on a Connect+ panel |
-| Arm night | Supported, not tested on hardware |
-| Panel rejections (`nak`) shown as errors in Home Assistant | Tested on a Connect+ panel |
-| Automatic fallback to legacy commands on panels without `partitionArmingLevelChange` | Supported |
-| PIN masked in debug logs | Supported |
-| No PyPI dependency (`pyalula` is bundled) | Supported |
-| WebSocket heartbeat and automatic reconnect | Unreleased |
-| Zone polling turned off for panels that reject it | Unreleased |
-| Exit and entry delay status | Unreleased |
-| Optional local code for arm and disarm | Unreleased |
-| Reauthentication when the password changes | Unreleased |
-| Diagnostics download with sensitive data redacted | Unreleased |
-| Translated error messages | Unreleased |
+| Arm home, arm away, disarm | Verified on a Connect+ panel |
+| Arm night | Implemented, not verified on hardware |
+| Arming, Pending and Triggered states from the panel's exit delay, entry delay and alarm status | Implemented |
+| Panel rejections (`nak`) shown as errors with the panel's reason | Verified on a Connect+ panel |
+| Fallback to legacy commands on panels that don't support `partitionArmingLevelChange` | Implemented, not verified by this fork |
+| Optional local alarm code, stored as a salted hash | Implemented |
+| Reauthentication and reconfiguration from the UI | Implemented |
+| Diagnostics download with sensitive data redacted | Implemented |
+| WebSocket heartbeat and automatic reconnect | Implemented |
+| PINs and tokens masked in logs | Implemented |
+| No PyPI dependency (`pyalula` is bundled) | Implemented |
 
-"Unreleased" items are not in a tagged release yet. See the [changelog](CHANGELOG.md).
+Changes per version are in the [changelog](CHANGELOG.md).
 
 ## Supported panels
 
 | Panel | Arm / disarm | Zone sensors |
 |---|---|---|
-| **Connect+** | Works. Verified on real hardware with Home Assistant 2026.11.3. | Not available. The panel rejects zone status requests, so zone sensors show as unavailable. |
-| **Helix** | Uses the legacy command path. Not verified by this fork. | Expected to work (upstream behavior). Not verified by this fork. |
+| **Connect+** | Verified on real hardware. | None. The panel rejects zone status requests, so no zone entities are created. |
+| **Helix** and others | Legacy command fallback. Not verified by this fork. | Created per zone when the panel reports them (upstream behavior). Not verified by this fork. |
 
-Only partition 1 is controlled. If you have tested another panel or a multi-partition setup, please [open an issue](https://github.com/hareware-labs/ha-alula/issues) with the result.
+Only partition 1 is controlled. If you have tested another panel or a multi-partition setup, [open an issue](https://github.com/hareware-labs/ha-alula/issues) with the result.
 
 ## Installation
 
-Requires Home Assistant 2026.11 or newer.
+Requires Home Assistant 2026.11 or newer. From that version, HACS is built in as **Settings > Marketplace**.
 
-### HACS / Marketplace (recommended)
+### Marketplace (recommended)
 
-From Home Assistant 2026.11, HACS is built in as **Settings > Marketplace**. This repository is not in the default catalog, so add it by link.
+This repository is not in the default catalog, so add it by URL.
 
-1. Click the **Open your Home Assistant instance** button above, or go to **Settings > Marketplace**, select **Add from link**, and enter `hareware-labs/ha-alula` (type: Integration).
-2. Select **Alula** and click **Install**.
+1. Click the **Open your Home Assistant instance** button above. Or open **Settings > Marketplace** and add `https://github.com/hareware-labs/ha-alula` as a custom repository of type **Integration**.
+2. Select **Alula** and install it.
 3. Restart Home Assistant.
 
 ### Manual
@@ -89,42 +85,66 @@ From Home Assistant 2026.11, HACS is built in as **Settings > Marketplace**. Thi
 
 Go to **Settings > Devices & services > Add integration > Alula**, or use the **Start setting up a new integration** button above.
 
-![Setup dialog](docs/images/config-flow.png)
+![Connect to Alula setup dialog with Email, Password and Panel ID fields](docs/images/config-flow.png)
 
 | Field | Required | Description |
 |---|---|---|
-| Email | Yes | The email you use in the Alula app. |
+| Email | Yes | The email address you use to sign in to the Alula app. |
 | Password | Yes | Your Alula account password. |
-| Panel ID | No | Only needed if your account has more than one panel. Find it in the Alula app under device settings. |
+| Panel ID | No | Only needed if your account has multiple panels. Found in the Alula app under device settings. Blank uses the first panel on the account. |
 
-Each Alula account can be added once. If the password changes, Home Assistant prompts you to sign in again (reauthentication, unreleased).
+Each Alula account can be added once.
 
-### Options
+| Task | How |
+|---|---|
+| Change the password or panel | **Settings > Devices & services > Alula > ⋮ > Reconfigure**. The email must stay the same. |
+| Password changed in the Alula app | Home Assistant shows **Re-authenticate Alula**. Enter the current password. |
 
-Open **Settings > Devices & services > Alula > Configure**.
+## Options: alarm code
 
-![Options dialog](docs/images/options-flow.png)
+Alula authorizes arm and disarm through your account, so by default no code is asked for and no keypad is shown, as in the official app. To require a code in Home Assistant, open **Settings > Devices & services > Alula > Configure**.
+
+![Alarm code options dialog with New code, Require the code to arm and Remove the code](docs/images/options-flow.png)
 
 | Option | Default | Description |
 |---|---|---|
-| Local code (unreleased) | Off | Requires a code in Home Assistant to arm or disarm. Stored as a salted hash, never in plain text. Checked locally and never sent to Alula. |
+| New code | Empty | 4 to 12 digits. Leave blank to keep the current code. |
+| Require the code to arm | Off | Off: the code is only needed to disarm. Needs a code to be set. |
+| Remove the code | Off | Shown only when a code is set. Removes it, so no code is asked for. |
+
+- The code is checked by Home Assistant before any command is sent. Only a salted PBKDF2 hash is stored.
+- With a code set, the alarm card shows a numeric keypad. A wrong or missing code fails with `Invalid or missing alarm code for <entity_id>.`
+- **Panels that reject the account-based disarm:** set the code to your panel user code. If the panel reports `partitionArmingLevelChange` as unsupported, the entered code is sent to the panel as its PIN (legacy disarm).
+- Saving the options reloads the integration.
 
 ## Entities
 
-All entities belong to one device per panel.
+One device per panel, named after the panel in the Alula app.
 
-![Device page](docs/images/device-page.png)
+![Alula device page with the alarm control panel entity](docs/images/device-page.png)
 
-| Entity | Platform | Description |
-|---|---|---|
-| `alarm_control_panel.<panel_name>` | Alarm control panel | Arm state: disarmed, armed home, armed away, armed night, triggered. |
-| `binary_sensor.<panel_name>_<zone_name>` | Binary sensor | One per zone. Device class from the zone type: door, window, motion, smoke, CO, glass break (vibration), other (opening). Attribute `bypassed`. Not available on Connect+. |
+| Entity | Description |
+|---|---|
+| `alarm_control_panel.<panel_name>` | Arm state of partition 1. Supports arm home, arm away and arm night. |
+| `binary_sensor.<panel_name>_<zone_name>` | One per zone, on when the zone is open. Attribute `bypassed`. Device class from the zone type: door, window, motion, smoke, CO, vibration (glass break), opening (other). Added as zones appear. Not created on Connect+. |
 
-Arm state is polled every 30 seconds. Keypad arm and disarm events pushed over the WebSocket trigger an immediate refresh.
+### Alarm states
+
+| State | When |
+|---|---|
+| Disarmed | The Alula cloud reports `disarm`, or a value the integration does not recognize. |
+| Armed home / Armed away / Armed night | The Alula cloud reports `stay` / `away` / `night`. |
+| Arming | The panel reports an exit delay. |
+| Pending | The panel reports an entry delay while armed. |
+| Triggered | The Alula cloud reports `triggered`, or the panel reports zones in alarm while armed. |
+
+Arming, Pending and the zone-alarm case of Triggered need the panel to answer partition status requests. Pending and Triggered are only shown while armed, so an alarm-memory flag left after disarming does not show as Triggered.
+
+Status is polled every 30 seconds. Panels that push keypad events trigger an immediate refresh when the arm state changes.
 
 ## Actions
 
-The integration uses the standard alarm panel actions. It adds no custom ones.
+The integration uses the standard alarm panel actions and adds no custom ones.
 
 | Action | Panel command |
 |---|---|
@@ -133,7 +153,7 @@ The integration uses the standard alarm panel actions. It adds no custom ones.
 | `alarm_control_panel.alarm_arm_night` | Arm night |
 | `alarm_control_panel.alarm_disarm` | Disarm |
 
-If the panel rejects a command, the action fails with the panel's reason, for example `Alula could not arm away: zone open`.
+If the panel rejects a command, the action fails with the panel's reason, for example `Alula could not arm away: Panel rejected partitionArmingLevelChange: <reason>`.
 
 ## Automation example
 
@@ -149,37 +169,41 @@ automation:
         for: "00:05:00"
     conditions:
       - condition: state
-        entity_id: alarm_control_panel.home
+        entity_id: alarm_control_panel.alula_panel
         state: disarmed
     actions:
       - action: alarm_control_panel.alarm_arm_away
         target:
-          entity_id: alarm_control_panel.home
+          entity_id: alarm_control_panel.alula_panel
 ```
 
-Replace `alarm_control_panel.home` with your entity ID.
+Replace `alarm_control_panel.alula_panel` with your entity ID. If you set a code and **Require the code to arm**, add `data: {code: "..."}` to the action.
 
 ## Security notes
 
-- **The Alula account is the authorization.** The official Alula app sends no PIN to arm or disarm, and neither does this integration. Anyone who can sign in to your Alula account can disarm the panel.
-- **Home Assistant access is alarm access.** Any user, dashboard, voice assistant or automation that can reach the alarm entity can disarm it. Set the [local code](#options) option to require a code in Home Assistant, and limit who can reach the entity.
-- **Credentials** are stored in the Home Assistant config entry, like other cloud integrations.
-- **Logs** mask the PIN, but debug logs still contain account and panel identifiers. Redact them before sharing.
+- **The Alula account is the authorization.** Like the official app, the integration sends no PIN to arm or disarm. Anyone who can sign in to the Alula account can disarm the panel.
+- **Home Assistant access is alarm access.** Any user, dashboard, voice assistant or automation that can reach the alarm entity can disarm it. Set an [alarm code](#options-alarm-code) and limit who can reach the entity.
+- **The alarm code** is stored only as a salted hash and checked locally. It leaves Home Assistant only as the panel PIN in the legacy disarm fallback.
+- **Credentials** (email and password) are stored in the Home Assistant config entry, as with other cloud integrations.
+- **Logs** mask PINs and access tokens, but debug logs still contain account and panel identifiers. Redact them before sharing.
 
 ## Troubleshooting
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Error such as `Alula could not arm away: ...` | The panel rejected the command (`nak`). The text after the colon is the panel's reason. | Fix the reason (for example close the open zone), then retry. Check that the same action works in the Alula app. |
-| Zone sensors are unavailable | Connect+ panels reject zone status requests. | Expected on Connect+. Arm and disarm are not affected. |
-| Setup fails with "Could not connect to the Alula API" | Home Assistant cannot reach the Alula cloud. | Check DNS and outbound HTTPS from the Home Assistant host to `api.alula.net` and `api.alulaprod.com`. |
-| Setup fails with "Invalid email or password" | Wrong credentials. | Sign in to the Alula app with the same email and password to confirm them. |
-| Entity stops updating after some hours ("Stops responding") | The WebSocket connection dropped and was not re-established. | Reload the integration. The unreleased heartbeat and reconnect fixes this ([upstream issue #1](https://github.com/pschorf/ha-alula/issues/1)). |
-| Log warning `No reply from panel ... within 10s` | The panel did not answer the command in time. | Check the panel's connection in the Alula app. The arm state refreshes on the next poll. |
+| `Alula could not <action>: Panel rejected ...: <reason>` | The panel rejected the command (`nak`). | Fix the reason (for example close an open zone) and retry. Check that the same action works in the Alula app. |
+| `Alula could not <action>: Alula WebSocket connection lost` | The connection to the Alula cloud dropped during the command. | Retry. The connection is re-opened on the next command or poll. |
+| `Invalid or missing alarm code for <entity_id>.` | A local code is set and was not entered correctly. | Enter the code, or remove it under [options](#options-alarm-code). |
+| Disarm fails on an older panel with `Unsupported command` | The panel needs a PIN for disarm. | Set the alarm code to your panel user code. |
+| No zone sensors | Connect+ panels reject zone status requests. The log shows `Panel <id> rejected all <n> zone requests (...); zone polling is disabled for this session` once. | Expected on Connect+. Arm and disarm are not affected. |
+| Log warning `No reply from panel to <command> within 10s` | The panel did not answer in time. The command may still have taken effect. | Check the panel's connection in the Alula app. The state updates on the next poll. |
+| Home Assistant asks to re-authenticate | Alula rejected the stored password, even after one automatic sign-in retry. | Enter the current password. |
+| Setup: `Invalid email or password. Please check your credentials.` | Wrong credentials. | Sign in to the Alula app with the same email and password. |
+| Setup: `Could not connect to the Alula API. Please check your internet connection.` | Home Assistant cannot reach the Alula cloud. | Check DNS and outbound HTTPS to `api.alula.net` and `api.alulaprod.com`. |
 
 ### Debug logging
 
-Enable it from **Settings > Devices & services > Alula > ⋮ > Enable debug logging**, reproduce the problem, then disable it to download the log. Or add this to `configuration.yaml` and restart:
+Go to **Settings > Devices & services > Alula > ⋮ > Enable debug logging**, reproduce the problem, then disable it to download the log. Or add this to `configuration.yaml` and restart:
 
 ```yaml
 logger:
@@ -188,15 +212,15 @@ logger:
     custom_components.alula: debug
 ```
 
-Before posting logs, replace tokens, email addresses, account IDs and panel IDs with placeholders.
+Before posting logs, replace email addresses, account IDs and panel IDs with placeholders.
 
 ### Diagnostics
 
-Go to **Settings > Devices & services > Alula > ⋮ > Download diagnostics** and attach the file to your issue. Credentials, tokens and identifiers are redacted (unreleased; on older versions, review the file before sharing).
+Go to **Settings > Devices & services > Alula > ⋮ > Download diagnostics** and attach the file to your issue. Credentials, tokens, account and panel identifiers, the code hash, and address and device details are redacted. Review the file before sharing.
 
 ## How it works
 
-The integration talks to the same Alula cloud API as the official app. It never connects to the panel directly.
+The integration uses the same Alula cloud API as the official app. It never connects to the panel directly.
 
 ```mermaid
 sequenceDiagram
@@ -205,27 +229,32 @@ sequenceDiagram
     participant Panel as Alarm panel
     HA->>Cloud: Sign in (REST)
     loop Every 30 s
-        HA->>Cloud: Get panel status (REST)
+        HA->>Cloud: Arm state (REST)
+        HA->>Cloud: Partition and zone status (WebSocket)
     end
-    HA->>Cloud: Open WebSocket
-    HA->>Cloud: partitionArmingLevelChange
+    HA->>Cloud: partitionArmingLevelChange (WebSocket)
     Cloud->>Panel: Command
     Panel-->>Cloud: ack or nak
     Cloud-->>HA: ack or nak
-    Panel-->>Cloud: Keypad arm/disarm event
-    Cloud-->>HA: Push event, triggers refresh
+    Panel-->>Cloud: Keypad event (if supported)
+    Cloud-->>HA: Push, triggers refresh
 ```
 
-- **Status** comes from REST polling. Keypad events pushed over the WebSocket trigger an early refresh.
-- **Commands** go over the WebSocket. The integration sends `partitionArmingLevelChange`, the command the official Alula Security iOS app uses. If the panel reports it as unsupported, it falls back to the legacy commands (`writeMfd armingLevel`, and `changeArmingLevelUsingCode` for disarm with a code).
-- **Replies** are awaited for up to 10 seconds. A `nak` becomes an error in Home Assistant instead of being dropped.
-- **Library:** the API client, `pyalula`, is bundled in `custom_components/alula/pyalula`, so nothing is installed from PyPI.
+| Part | Behavior |
+|---|---|
+| Arm state | REST (`api.alula.net`) is the source of truth. Partition status from the WebSocket (`api.alulaprod.com`) refines it to Arming, Pending or Triggered. |
+| Commands | Sent over the WebSocket as `partitionArmingLevelChange`, the command the official app uses. If the panel reports it as unsupported, arm falls back to `writeMfd armingLevel`, and disarm to `changeArmingLevelUsingCode` when a code was entered. |
+| Replies | Awaited for up to 10 seconds. A `nak` becomes an error in Home Assistant. |
+| Zones | Requested each poll until the panel rejects every zone request. After that, zones are not requested again until the integration reloads. |
+| Connection | WebSocket ping every 30 seconds. A socket with no pong within 15 seconds is closed, pending commands fail at once, and the next poll or command reconnects. |
+| Tokens | Refreshed 5 minutes before expiry, one refresh at a time. If a token is rejected, the integration signs in again once with the stored credentials before asking you to re-authenticate. |
+| Library | `pyalula` is bundled in `custom_components/alula/pyalula`. Nothing is installed from PyPI. |
 
 ## Relationship to upstream
 
 This fork exists because Connect+ panels ignore the legacy arm commands upstream uses. The fix is proposed upstream as [pschorf/ha-alula#4](https://github.com/pschorf/ha-alula/pull/4).
 
-When upstream merges that change and publishes a release, switch back: remove this repository from the Marketplace, add `pschorf/ha-alula`, install it and restart. Both use the `alula` domain, so the existing config entry is reused.
+Upgrading from upstream keeps your config entry and entity IDs. To switch back once upstream ships the fix, remove this repository from the Marketplace, add `pschorf/ha-alula`, install it and restart. Both use the `alula` domain. The alarm code option exists only in this fork.
 
 ## Contributing
 
@@ -237,7 +266,7 @@ Written by [Paul Schorfheide](https://github.com/pschorf), who reverse-engineere
 
 ## Disclaimer
 
-Not affiliated with or endorsed by Alula. It uses the same cloud API as the official Alula app, which may change without notice. An alarm system protects people and property: do not rely on this integration as your only way to arm, disarm or monitor it. Use at your own risk.
+Not affiliated with or endorsed by Alula. The integration uses the same cloud API as the official Alula app, which may change without notice. An alarm system protects people and property: do not rely on this integration as your only way to arm, disarm or monitor it. Use at your own risk.
 
 ## License
 

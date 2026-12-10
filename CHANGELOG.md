@@ -4,35 +4,39 @@ All notable changes to this fork are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
-### Added
-
-- WebSocket heartbeat and automatic reconnect, so the integration recovers after the connection drops ([pschorf/ha-alula#1](https://github.com/pschorf/ha-alula/issues/1)).
-- Exit and entry delay status parsed from the partition status.
-- Optional local code for arm and disarm, set under **Configure**. Stored as a salted hash and checked in constant time.
-- Reauthentication flow when the Alula password changes.
-- Diagnostics download with credentials, tokens and identifiers redacted.
-- Translated error messages.
-
-### Changed
-
-- Zone polling is turned off automatically for panels that reject zone requests. This removes the 5 second delay and the log warning on every poll on Connect+ panels.
-
 ## [0.1.2.1]
 
+First release of this fork. Changes are relative to upstream `pyalula` 0.1.2.
+
 ### Added
 
-- Arm home, arm away and disarm on Connect+ panels, using `partitionArmingLevelChange` (the command the official Alula Security iOS app sends). Tested on a Connect+ panel with Home Assistant 2026.11.3.
-- Automatic fallback to the legacy commands when a panel reports `partitionArmingLevelChange` as unsupported.
+- Arm home, arm away and disarm on Connect+ panels, using `partitionArmingLevelChange` (the command the official Alula app sends). Verified on a Connect+ panel. Arm night is implemented but not verified on hardware.
+- Fallback to the legacy commands when a panel reports `partitionArmingLevelChange` as unsupported: `writeMfd armingLevel` to arm, and `changeArmingLevelUsingCode` to disarm when a code was entered.
 - Panel rejections (`nak`) are raised as errors in Home Assistant, with the panel's reason.
-- HACS validation, hassfest and pytest in CI.
+- Arming, Pending and Triggered states from the panel's partition status (exit delay, entry delay, zones in alarm). Pending and Triggered only apply while armed.
+- Optional local alarm code under **Configure**: 4 to 12 digits, stored as a salted PBKDF2 hash, checked in constant time. **Require the code to arm** makes it apply to arming too.
+- Reauthentication when Alula rejects the stored password, and a **Reconfigure** step to change the password or panel.
+- Diagnostics download with credentials, tokens and identifiers redacted.
+- Translated error messages.
+- CI: HACS validation, hassfest, library tests, and Home Assistant integration tests.
 
 ### Changed
 
+- Minimum Home Assistant version is 2026.11.0.
 - `pyalula` is bundled in `custom_components/alula/pyalula`. The integration no longer installs anything from PyPI.
+- Zone requests stop for the session after a panel rejects all of them. On Connect+ this removes the 5 second wait and the log warning on every poll, and no zone entities are created.
+- Zone unique IDs include the panel ID, so two panels no longer collide. Existing entity IDs are kept.
+- Config entries created by upstream get a unique ID (the account email, lowercased) so duplicate detection and reauthentication work.
+
+### Fixed
+
+- The integration stops updating after the WebSocket drops ([pschorf/ha-alula#1](https://github.com/pschorf/ha-alula/issues/1)). The WebSocket now sends a heartbeat and reconnects on the next poll or command.
+- Commands waiting for a reply fail at once when the WebSocket drops, instead of waiting for the timeout.
+- An expired or revoked token triggers one sign-in with the stored credentials before Home Assistant asks for reauthentication. Concurrent token refreshes are serialized.
 
 ### Security
 
-- PINs are masked in debug logs.
+- PINs and access and refresh tokens are masked in logs.
 
 [Unreleased]: https://github.com/hareware-labs/ha-alula/compare/v0.1.2.1...HEAD
 [0.1.2.1]: https://github.com/hareware-labs/ha-alula/releases/tag/v0.1.2.1

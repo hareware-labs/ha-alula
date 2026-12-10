@@ -1,27 +1,20 @@
 # Contributing
 
-Thanks for helping. This page covers setup, tests, and what a pull request needs.
+Setup, tests, and what a pull request needs.
 
 ## Development setup
-
-Requires Python 3.13.
 
 ```bash
 git clone https://github.com/hareware-labs/ha-alula.git
 cd ha-alula
-
-# with uv
-uv venv --python 3.13
-source .venv/bin/activate
-uv pip install aiohttp pytest pytest-asyncio
-
-# or with venv
 python3.13 -m venv .venv
 source .venv/bin/activate
 pip install aiohttp pytest pytest-asyncio
 ```
 
-`pip install -e ".[dev]"` installs the full toolset, including Home Assistant and mitmproxy. It is only needed for running the integration locally or capturing traffic.
+This runs the library tests. The Home Assistant integration tests in `tests/integration` also need Python 3.14 and `pytest-homeassistant-custom-component` (the version CI pins is in [`validate.yml`](.github/workflows/validate.yml)). Without that package, `tests/conftest.py` skips them.
+
+`pip install -e ".[dev]"` adds Home Assistant and mitmproxy, for running the integration locally (Python 3.14) or capturing traffic.
 
 ## Running tests
 
@@ -29,7 +22,7 @@ pip install aiohttp pytest pytest-asyncio
 python -m pytest -q tests
 ```
 
-CI runs the same command, plus HACS validation and hassfest, on every push and pull request.
+CI runs HACS validation, hassfest, the library tests (Python 3.13) and the full suite with Home Assistant (Python 3.14) on every push, every pull request and once a day.
 
 ## Repository layout
 
@@ -38,13 +31,14 @@ CI runs the same command, plus HACS validation and hassfest, on every push and p
 | `pyalula/` | The API client library. **Edit this copy.** |
 | `custom_components/alula/` | The Home Assistant integration. |
 | `custom_components/alula/pyalula/` | Bundled copy of `pyalula/`. Do not edit by hand. |
-| `tests/` | Unit tests. |
-| `scripts/` | Helper scripts. |
+| `tests/` | Library tests, plus translation and bundling checks. |
+| `tests/integration/` | Home Assistant integration tests. |
+| `scripts/` | `vendor_pyalula.sh` (copies `pyalula/` into the integration) and `monitor_arm_state.py` (logs polls and keypad pushes). |
 
 ## Changing pyalula
 
 1. Edit the files in the repo-root `pyalula/`.
-2. Run `scripts/vendor_pyalula.sh` to copy them into `custom_components/alula/pyalula/`.
+2. Run `scripts/vendor_pyalula.sh` to copy `__init__.py`, `client.py`, `const.py` and `models.py` into `custom_components/alula/pyalula/`. The other files in `pyalula/` are developer tools and are not bundled.
 3. Commit both copies together.
 
 `tests/test_vendored.py` fails if the two copies differ, or if the integration imports `pyalula` from anywhere other than the bundled copy.
@@ -54,6 +48,7 @@ CI runs the same command, plus HACS validation and hassfest, on every push and p
 - Branch from the default branch. One logical change per pull request.
 - Write commit subjects in the imperative, under about 70 characters ("Reconnect WebSocket after heartbeat timeout").
 - Add or update tests for behavior changes.
+- Put new UI text in `strings.json` and copy it to `translations/en.json`. `tests/test_translations.py` fails if they differ.
 - Add an entry under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
 - Say which panel model you tested on, or that you did not test on hardware.
 - Fill in the pull request template.
@@ -67,7 +62,7 @@ Logs and traffic captures contain secrets. Before posting any of them in an issu
 - Never post raw mitmproxy captures or HAR files. Extract the relevant messages and redact them.
 - Prefer the integration's **Download diagnostics** file, which redacts these fields, then review it anyway.
 
-PINs are masked in debug logs, but account and panel identifiers are not.
+PINs and tokens are masked in the integration's logs, but account and panel identifiers are not.
 
 ## AI-assisted contributions
 
