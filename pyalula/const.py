@@ -52,6 +52,7 @@ ZONE_BATCH_SIZE = 3
 REQUEST_TIMEOUT = 15       # seconds, REST calls
 WS_CONNECT_TIMEOUT = 10    # seconds, WebSocket handshake
 WS_RESPONSE_TIMEOUT = 5    # seconds, wait for panel push after zone request
+WS_HEARTBEAT = 30          # seconds between WebSocket pings; no pong in half that = dead socket
 TOKEN_REFRESH_BUFFER = 300  # refresh token this many seconds before expiry
 COMMAND_TIMEOUT = 10        # seconds, wait for panel ack/nak after an arm/disarm command
 
