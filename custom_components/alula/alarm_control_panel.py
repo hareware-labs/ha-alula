@@ -2,33 +2,32 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 import logging
 
+import aiohttp
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity,
     AlarmControlPanelEntityFeature,
     AlarmControlPanelState,
     CodeFormat,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DATA_CLIENT, DATA_COORDINATOR, DOMAIN
-from .coordinator import AlulaCoordinator
-
-try:
-    from .pyalula import AlulaApiError, AlulaClient, AlarmPanel, ArmState
-except ImportError:
-    pass
+from .const import CONF_CODE_ARM_REQUIRED, CONF_CODE_HASH, DOMAIN
+from .coordinator import AlulaConfigEntry, AlulaCoordinator
+from .entity import AlulaEntity
+from .local_code import verify_code
+from .pyalula import AlulaApiError, AlulaAuthError, ArmState
 
 _LOGGER = logging.getLogger(__name__)
 
-# Map Alula ArmState → HA AlarmControlPanelState
-_STATE_MAP: dict["ArmState", AlarmControlPanelState] = {
+# Commands are sent one at a time; the panel acks/naks each in turn.
+PARALLEL_UPDATES = 1
+
+_STATE_MAP: dict[ArmState, AlarmControlPanelState] = {
     ArmState.DISARMED: AlarmControlPanelState.DISARMED,
     ArmState.ARMED_AWAY: AlarmControlPanelState.ARMED_AWAY,
     ArmState.ARMED_HOME: AlarmControlPanelState.ARMED_HOME,
@@ -39,78 +38,103 @@ _STATE_MAP: dict["ArmState", AlarmControlPanelState] = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: AlulaConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Alula alarm control panel."""
-    data = hass.data[DOMAIN][entry.entry_id]
-    coordinator: AlulaCoordinator = data[DATA_COORDINATOR]
-    client: AlulaClient = data[DATA_CLIENT]
-    async_add_entities([AlulaAlarmPanel(coordinator, client, entry)])
+    async_add_entities([AlulaAlarmPanel(entry.runtime_data)])
 
 
-class AlulaAlarmPanel(CoordinatorEntity[AlulaCoordinator], AlarmControlPanelEntity):
-    """Representation of the Alula alarm panel."""
+class AlulaAlarmPanel(AlulaEntity, AlarmControlPanelEntity):
+    """The Alula alarm panel (partition 1)."""
 
-    _attr_has_entity_name = True
-    _attr_name = None  # use device name as entity name
-    _attr_code_format = CodeFormat.NUMBER
-    _attr_code_arm_required = False  # set True if API requires code to arm
+    _attr_name = None  # use the device name
     _attr_supported_features = (
         AlarmControlPanelEntityFeature.ARM_AWAY
         | AlarmControlPanelEntityFeature.ARM_HOME
         | AlarmControlPanelEntityFeature.ARM_NIGHT
     )
 
-    def __init__(
-        self,
-        coordinator: AlulaCoordinator,
-        client: "AlulaClient",
-        entry: ConfigEntry,
-    ) -> None:
+    def __init__(self, coordinator: AlulaCoordinator) -> None:
+        """Initialize the panel entity."""
         super().__init__(coordinator)
-        self._client = client
-        self._entry = entry
-
-    @property
-    def unique_id(self) -> str:
-        panel: AlarmPanel = self.coordinator.data
-        return f"alula_{panel.id}_panel"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        panel: AlarmPanel = self.coordinator.data
-        return DeviceInfo(
-            identifiers={(DOMAIN, panel.id)},
-            name=panel.name,
-            manufacturer="Alula",
-        )
+        # Unchanged from upstream so existing entity ids are preserved.
+        self._attr_unique_id = f"alula_{self._panel_id}_panel"
+        self._code_options = dict(coordinator.config_entry.options)
+        self._has_code = bool(self._code_options.get(CONF_CODE_HASH))
+        if self._has_code:
+            self._attr_code_format = CodeFormat.NUMBER
+            self._attr_code_arm_required = bool(
+                self._code_options.get(CONF_CODE_ARM_REQUIRED, False)
+            )
+        else:
+            # Like the official app: the Alula account is the authorization,
+            # so Home Assistant shows no keypad.
+            self._attr_code_format = None
+            self._attr_code_arm_required = False
 
     @property
     def alarm_state(self) -> AlarmControlPanelState | None:
+        """Return the current arm state."""
         if self.coordinator.data is None:
             return None
         return _STATE_MAP.get(self.coordinator.data.arm_state)
 
-    async def _run(self, action: str, coro) -> None:
+    async def _async_check_code(self, code: str | None) -> None:
+        """Verify the local code, if one is configured, before any command."""
+        if not await self.hass.async_add_executor_job(
+            verify_code, code, self._code_options
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_code",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
+
+    async def _run(self, action: str, command: Awaitable[None]) -> None:
         """Run an arm/disarm command; surface panel rejections in the UI."""
         try:
-            await coro
-        except AlulaApiError as err:
-            raise HomeAssistantError(f"Alula could not {action}: {err}") from err
+            await command
+        except AlulaAuthError as err:
+            self.coordinator.config_entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (AlulaApiError, aiohttp.ClientError, TimeoutError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={
+                    "action": action,
+                    "error": str(err) or type(err).__name__,
+                },
+            ) from err
         finally:
             await self.coordinator.async_request_refresh()
 
+    async def _async_arm(self, action: str, mode: str, code: str | None) -> None:
+        if self._has_code and self._attr_code_arm_required:
+            await self._async_check_code(code)
+        await self._run(action, self.coordinator.client.arm(mode))
+
     async def async_alarm_disarm(self, code: str | None = None) -> None:
-        # The PIN is optional: partitionArmingLevelChange needs none. If given,
-        # it is only used for the legacy changeArmingLevelUsingCode fallback.
-        await self._run("disarm", self._client.disarm(pin=code or None))
+        """Disarm the panel.
+
+        Alula needs no PIN for partitionArmingLevelChange. A code given here is
+        passed on only for the library's legacy PIN fallback on older panels.
+        """
+        if self._has_code:
+            await self._async_check_code(code)
+        await self._run("disarm", self.coordinator.client.disarm(pin=code or None))
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
-        await self._run("arm away", self._client.arm("away"))
+        """Arm away."""
+        await self._async_arm("arm away", "away", code)
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
-        await self._run("arm home", self._client.arm("stay"))
+        """Arm home (Alula "stay")."""
+        await self._async_arm("arm home", "stay", code)
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
-        await self._run("arm night", self._client.arm("night"))
+        """Arm night."""
+        await self._async_arm("arm night", "night", code)

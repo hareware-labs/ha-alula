@@ -1,0 +1,200 @@
+"""Alarm control panel entity tests."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import MagicMock
+
+from homeassistant.components.alarm_control_panel import (
+    DOMAIN as ACP_DOMAIN,
+    AlarmControlPanelState,
+)
+from homeassistant.const import (
+    ATTR_CODE,
+    ATTR_ENTITY_ID,
+    SERVICE_ALARM_ARM_AWAY,
+    SERVICE_ALARM_ARM_HOME,
+    SERVICE_ALARM_ARM_NIGHT,
+    SERVICE_ALARM_DISARM,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alula.const import CONF_CODE_ARM_REQUIRED, DOMAIN
+from custom_components.alula.local_code import hash_code
+from custom_components.alula.pyalula import (
+    AlarmPanel,
+    AlulaAuthError,
+    AlulaCommandError,
+    ArmState,
+)
+
+from .conftest import PANEL_ID
+
+ENTITY_ID = "alarm_control_panel.home"
+CODE = "4321"
+
+
+async def _call(hass: HomeAssistant, service: str, code: str | None = None) -> None:
+    data: dict[str, Any] = {ATTR_ENTITY_ID: ENTITY_ID}
+    if code is not None:
+        data[ATTR_CODE] = code
+    await hass.services.async_call(ACP_DOMAIN, service, data, blocking=True)
+
+
+async def test_entity_and_device(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """The panel uses the device name, a stable unique id and no keypad."""
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == AlarmControlPanelState.DISARMED
+    assert state.attributes["code_format"] is None
+    assert state.attributes["code_arm_required"] is False
+
+    entry = entity_registry.async_get(ENTITY_ID)
+    assert entry.unique_id == f"alula_{PANEL_ID}_panel"
+    device = device_registry.async_get(entry.device_id)
+    assert device.identifiers == {(DOMAIN, PANEL_ID)}
+    assert device.name == "Home"
+    assert device.manufacturer == "Alula"
+
+
+@pytest.mark.parametrize(
+    ("service", "mode"),
+    [
+        (SERVICE_ALARM_ARM_AWAY, "away"),
+        (SERVICE_ALARM_ARM_HOME, "stay"),
+        (SERVICE_ALARM_ARM_NIGHT, "night"),
+    ],
+)
+async def test_arm_without_code(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    mock_client: MagicMock,
+    service: str,
+    mode: str,
+) -> None:
+    """Arming calls the client with the Alula mode."""
+    await _call(hass, service)
+    mock_client.arm.assert_awaited_once_with(mode)
+
+
+async def test_disarm_without_code(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Without a local code, disarm needs no code (like the official app)."""
+    await _call(hass, SERVICE_ALARM_DISARM)
+    mock_client.disarm.assert_awaited_once_with(pin=None)
+
+
+async def test_state_follows_panel(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    panel_state: AlarmPanel,
+) -> None:
+    """The entity reflects the polled arm state after a command."""
+    panel_state.arm_state = ArmState.ARMED_AWAY
+    await _call(hass, SERVICE_ALARM_ARM_AWAY)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMED_AWAY
+
+
+async def test_nak_raises_home_assistant_error(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """A panel nak becomes a translated HomeAssistantError."""
+    mock_client.arm.side_effect = AlulaCommandError(
+        "Panel rejected command: zone open", reasons=["zone open"]
+    )
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call(hass, SERVICE_ALARM_ARM_AWAY)
+    assert exc_info.value.translation_key == "command_failed"
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_placeholders == {
+        "action": "arm away",
+        "error": "Panel rejected command: zone open",
+    }
+    assert (
+        str(exc_info.value)
+        == "Alula could not arm away: Panel rejected command: zone open"
+    )
+
+
+async def test_auth_error_on_command_starts_reauth(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """An auth error while commanding asks the user to re-authenticate."""
+    mock_client.disarm.side_effect = AlulaAuthError("expired")
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _call(hass, SERVICE_ALARM_DISARM)
+    assert exc_info.value.translation_key == "auth_failed"
+    await hass.async_block_till_done()
+    assert any(
+        f["context"]["source"] == "reauth"
+        for f in hass.config_entries.flow.async_progress()
+    )
+
+
+class TestLocalCode:
+    """Entity behaviour when a local code is configured in the options."""
+
+    @pytest.fixture
+    def entry_options(self, request: pytest.FixtureRequest) -> dict[str, Any]:
+        """Options with a local code; arm requirement from the test's param."""
+        arm_required = getattr(request, "param", False)
+        return {
+            **hash_code(CODE, iterations=1000),
+            CONF_CODE_ARM_REQUIRED: arm_required,
+        }
+
+    async def test_local_code_disarm(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+        mock_client: MagicMock,
+    ) -> None:
+        """With a local code: keypad shown, right code disarms, wrong/missing refused."""
+        state = hass.states.get(ENTITY_ID)
+        assert state.attributes["code_format"] == "number"
+        assert state.attributes["code_arm_required"] is False
+
+        for bad in ("0000", None, ""):
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await _call(hass, SERVICE_ALARM_DISARM, bad)
+            assert exc_info.value.translation_key == "invalid_code"
+            assert exc_info.value.translation_domain == DOMAIN
+        mock_client.disarm.assert_not_awaited()
+
+        await _call(hass, SERVICE_ALARM_DISARM, CODE)
+        mock_client.disarm.assert_awaited_once_with(pin=CODE)
+
+        # Arming does not need the code unless configured to.
+        await _call(hass, SERVICE_ALARM_ARM_HOME)
+        mock_client.arm.assert_awaited_once_with("stay")
+
+    @pytest.mark.parametrize("entry_options", [True], indirect=True)
+    async def test_local_code_arm_required(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+        mock_client: MagicMock,
+    ) -> None:
+        """When required, arming verifies the code locally before sending."""
+        assert hass.states.get(ENTITY_ID).attributes["code_arm_required"] is True
+
+        # Missing code: HA core rejects before the entity is called.
+        with pytest.raises(ServiceValidationError):
+            await _call(hass, SERVICE_ALARM_ARM_AWAY)
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await _call(hass, SERVICE_ALARM_ARM_AWAY, "9999")
+        assert exc_info.value.translation_key == "invalid_code"
+        mock_client.arm.assert_not_awaited()
+
+        await _call(hass, SERVICE_ALARM_ARM_AWAY, CODE)
+        mock_client.arm.assert_awaited_once_with("away")
