@@ -115,15 +115,19 @@ class AlulaCoordinator(DataUpdateCoordinator[AlarmPanel]):
         Some panels (e.g. Connect+) nak zone requests; arm/disarm must keep
         working regardless, so zone errors only keep the previous zone list.
         """
-        if getattr(self.client, "zones_supported", None) is False:
-            panel.zones = []
-            self.zone_error = "unsupported"
-            return
+        # Always call the library: it skips zone requests itself once a panel
+        # has rejected them, but still refreshes partitionStatus in the same call.
         try:
             if not self.client.ws_connected:
                 await self.client.connect_ws()
-            panel.zones = await self.client.fetch_zone_statuses(device_id=panel.id)
-            self.zone_error = None
+            zones = await self.client.fetch_zone_statuses(device_id=panel.id)
+            if getattr(self.client, "zones_supported", None) is False:
+                panel.zones = []
+                self.zone_error = "unsupported"
+            else:
+                panel.zones = zones
+                self.zone_error = None
+            panel.partition_status = getattr(self.client, "partition_status", None)
         except (AlulaApiError, AlulaAuthError, *_TRANSPORT_ERRORS) as err:
             if self.zone_error is None:
                 _LOGGER.warning("Could not refresh Alula zone state: %s", err)

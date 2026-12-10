@@ -143,14 +143,15 @@ async def test_zone_errors_do_not_break_arm_state(
     assert hass.states.get("binary_sensor.home_front_door").state == "off"
 
 
-async def test_zones_unsupported_skips_websocket(
+async def test_zones_unsupported_creates_no_zone_entities(
     hass: HomeAssistant, config_entry: MockConfigEntry, mock_client: MagicMock
 ) -> None:
-    """When the library reports zones unsupported, no zone requests are sent."""
+    """Zones unsupported: the library call still runs (it skips zone requests
+    itself and refreshes partitionStatus), but no zone entities are created."""
     mock_client.zones_supported = False
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    mock_client.fetch_zone_statuses.assert_not_awaited()
+    mock_client.fetch_zone_statuses.assert_awaited()
     assert hass.states.async_entity_ids("binary_sensor") == []
     assert hass.states.get("alarm_control_panel.home").state == "disarmed"
 

@@ -76,9 +76,23 @@ class AlulaAlarmPanel(AlulaEntity, AlarmControlPanelEntity):
     @property
     def alarm_state(self) -> AlarmControlPanelState | None:
         """Return the current arm state."""
-        if self.coordinator.data is None:
+        data = self.coordinator.data
+        if data is None:
             return None
-        return _STATE_MAP.get(self.coordinator.data.arm_state)
+        state = _STATE_MAP.get(data.arm_state)
+        # partitionStatus refines the REST arm state when the panel reports it.
+        # Entry delay / alarm only count while armed, so a lingering alarm-memory
+        # flag after disarming never shows as triggered.
+        part = getattr(data, "partition_status", None)
+        if part is not None:
+            if part.is_arming:
+                return AlarmControlPanelState.ARMING
+            if state not in (None, AlarmControlPanelState.DISARMED):
+                if part.is_triggered:
+                    return AlarmControlPanelState.TRIGGERED
+                if part.is_pending:
+                    return AlarmControlPanelState.PENDING
+        return state
 
     async def _async_check_code(self, code: str | None) -> None:
         """Verify the local code, if one is configured, before any command."""

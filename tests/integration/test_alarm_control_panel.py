@@ -198,3 +198,55 @@ class TestLocalCode:
 
         await _call(hass, SERVICE_ALARM_ARM_AWAY, CODE)
         mock_client.arm.assert_awaited_once_with("away")
+
+
+@pytest.mark.parametrize(
+    ("arm_state", "flags", "expected"),
+    [
+        (ArmState.DISARMED, {"in_exit_delay": True}, AlarmControlPanelState.ARMING),
+        (ArmState.ARMED_AWAY, {"in_exit_delay": True}, AlarmControlPanelState.ARMING),
+        (ArmState.ARMED_AWAY, {"in_entry_delay": True}, AlarmControlPanelState.PENDING),
+        (ArmState.ARMED_HOME, {"alarm_zones": True}, AlarmControlPanelState.TRIGGERED),
+        # Alarm memory / entry flag while disarmed must not mislead.
+        (ArmState.DISARMED, {"alarm_zones": True}, AlarmControlPanelState.DISARMED),
+        (ArmState.DISARMED, {"in_entry_delay": True}, AlarmControlPanelState.DISARMED),
+        (ArmState.ARMED_HOME, {}, AlarmControlPanelState.ARMED_HOME),
+    ],
+)
+async def test_partition_status_refines_state(
+    hass: HomeAssistant,
+    mock_client,
+    panel_state: AlarmPanel,
+    config_entry: MockConfigEntry,
+    arm_state: ArmState,
+    flags: dict,
+    expected: AlarmControlPanelState,
+) -> None:
+    """Exit/entry delay and alarm flags from partitionStatus refine the state."""
+    from custom_components.alula.pyalula import PartitionStatus
+
+    panel_state.arm_state = arm_state
+    mock_client.partition_status = PartitionStatus(**flags)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == expected
+
+
+async def test_zones_unsupported_still_refreshes_partition_status(
+    hass: HomeAssistant,
+    mock_client,
+    panel_state: AlarmPanel,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Connect+ path: zones rejected, partition status still applied."""
+    from custom_components.alula.pyalula import PartitionStatus
+
+    mock_client.zones_supported = False
+    mock_client.fetch_zone_statuses.side_effect = lambda device_id=None: []
+    mock_client.partition_status = PartitionStatus(in_exit_delay=True)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_zone_statuses.await_count >= 1
+    assert hass.states.get(ENTITY_ID).state == AlarmControlPanelState.ARMING
