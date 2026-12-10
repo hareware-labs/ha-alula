@@ -1,0 +1,67 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [troubleshooting section](https://github.com/hareware-labs/ha-alula#troubleshooting) first.
+        **Redact secrets.** Replace tokens, passwords, PINs, email addresses, account IDs and panel IDs with placeholders before posting.
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      description: Settings > About.
+      placeholder: "2026.11.3"
+    validations:
+      required: true
+  - type: input
+    id: integration_version
+    attributes:
+      label: Integration version
+      description: Settings > Devices & services > Alula, or the release tag.
+      placeholder: "0.1.2.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: panel
+    attributes:
+      label: Panel model
+      options:
+        - Connect+
+        - Helix
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Include any error shown in Home Assistant.
+    validations:
+      required: true
+  - type: textarea
+    id: app_behavior
+    attributes:
+      label: Does the same action work in the Alula app?
+      placeholder: "Yes / No / Not tried"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug log excerpt
+      description: |
+        Enable debug logging (Settings > Devices & services > Alula > ⋮ > Enable debug logging), reproduce the problem, then paste the relevant lines.
+        Redact tokens, PINs, email addresses, account IDs and panel IDs.
+      render: text
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings > Devices & services > Alula > ⋮ > Download diagnostics. Review the file, then drag it here.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed tokens, PINs, email addresses and account or panel IDs from everything above.
+          required: true
