@@ -9,7 +9,7 @@ All notable changes to this fork are documented here. The format follows [Keep a
 First release of this fork. Changes are relative to upstream `pyalula` 0.1.2.
 
 ### Added
-
+- Ready to arm, low battery and system trouble binary sensors from the panel's partition status.
 - Arm home, arm away and disarm on Connect+ panels, using `partitionArmingLevelChange` (the command the official Alula app sends). Verified on a Connect+ panel. Arm night is implemented but not verified on hardware.
 - Fallback to the legacy commands when a panel reports `partitionArmingLevelChange` as unsupported: `writeMfd armingLevel` to arm, and `changeArmingLevelUsingCode` to disarm when a code was entered.
 - Panel rejections (`nak`) are raised as errors in Home Assistant, with the panel's reason.
@@ -45,7 +45,6 @@ First release of this fork. Changes are relative to upstream `pyalula` 0.1.2.
 
 ### Security
 - Diagnostics redact the panel and zone names.
-
 - PINs and access and refresh tokens are masked in logs.
 
 [Unreleased]: https://github.com/hareware-labs/ha-alula/compare/v0.1.2.1...HEAD

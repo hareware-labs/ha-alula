@@ -42,7 +42,8 @@ Arm, disarm and monitor Alula alarm panels (Connect+, Helix) from Home Assistant
 |---|---|
 | Arm home, arm away, disarm | Verified on a Connect+ panel |
 | Arm night | Implemented, not verified on hardware |
-| Arming, Pending and Triggered states from the panel's exit delay, entry delay and alarm status | Implemented |
+| Arming, Pending and Triggered states from the panel's exit delay, entry delay and alarm status | Partition status verified on a Connect+ panel |
+| Ready to arm, low battery and system trouble sensors | Verified on a Connect+ panel |
 | Panel rejections (`nak`) shown as errors with the panel's reason | Verified on a Connect+ panel |
 | Fallback to legacy commands on panels that don't support `partitionArmingLevelChange` | Implemented, not verified by this fork |
 | Optional local alarm code, stored as a salted hash | Implemented |
@@ -56,10 +57,10 @@ Changes per version are in the [changelog](CHANGELOG.md).
 
 ## Supported panels
 
-| Panel | Arm / disarm | Zone sensors |
-|---|---|---|
-| **Connect+** | Verified on real hardware. | None. The panel rejects zone status requests, so no zone entities are created. |
-| **Helix** and others | Legacy command fallback. Not verified by this fork. | Created per zone when the panel reports them (upstream behavior). Not verified by this fork. |
+| Panel | Arm / disarm | Partition status | Zone sensors |
+|---|---|---|---|
+| **Connect+** | Verified on real hardware. | Verified. | None. The panel rejects zone status requests, so no zone entities are created. |
+| **Helix** and others | Legacy command fallback. Not verified by this fork. | Used if the panel answers. | Created per zone when the panel reports them (upstream behavior). Not verified by this fork. |
 
 Only partition 1 is controlled. If you have tested another panel or a multi-partition setup, [open an issue](https://github.com/hareware-labs/ha-alula/issues) with the result.
 
@@ -126,6 +127,9 @@ One device per panel, named after the panel in the Alula app.
 | Entity | Description |
 |---|---|
 | `alarm_control_panel.<panel_name>` | Arm state of partition 1. Supports arm home, arm away and arm night. |
+| `binary_sensor.<panel_name>_ready_to_arm` | On when the panel reports it is ready to arm. |
+| `binary_sensor.<panel_name>_battery` | On when any zone reports a low battery. Diagnostic. |
+| `binary_sensor.<panel_name>_system_trouble` | On when the panel reports a system trouble condition. Diagnostic. |
 | `binary_sensor.<panel_name>_<zone_name>` | One per zone, on when the zone is open. Attribute `bypassed`. Device class from the zone type: door, window, motion, smoke, CO, vibration (glass break), opening (other). Added as zones appear. Not created on Connect+. |
 
 ### Alarm states
@@ -139,7 +143,7 @@ One device per panel, named after the panel in the Alula app.
 | Pending | The panel reports an entry delay while armed. |
 | Triggered | The Alula cloud reports `triggered`, or the panel reports zones in alarm while armed. |
 
-Arming, Pending and the zone-alarm case of Triggered need the panel to answer partition status requests. Status older than two polls is ignored. Pending and Triggered are only shown while armed, so an alarm-memory flag left after disarming does not show as Triggered.
+Arming, Pending, the zone-alarm case of Triggered, and the three status sensors need the panel to answer partition status requests (Connect+ does). The status sensors are created the first time it answers and are unavailable while the status is stale. Status older than two polls is ignored. Pending and Triggered are only shown while armed, so an alarm-memory flag left after disarming does not show as Triggered.
 
 Status is polled every 30 seconds. Panels that push keypad events trigger an immediate refresh when the arm state changes.
 

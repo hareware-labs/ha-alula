@@ -97,5 +97,15 @@
     "panel_not_found": {
       "message": "The configured Panel ID is not on the Alula account. Use Reconfigure to correct it or clear it."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "ready_to_arm": {
+        "name": "Ready to arm"
+      },
+      "system_trouble": {
+        "name": "System trouble"
+      }
+    }
   }
 }

@@ -84,3 +84,109 @@ async def test_missing_zone_unavailable(
     await _tick(hass, freezer)
     assert hass.states.get("binary_sensor.home_front_door").state == STATE_UNAVAILABLE
     assert hass.states.get("binary_sensor.home_hall_motion").state == STATE_ON
+
+
+# --- partition status sensors -------------------------------------------------
+def _partition(**raw):
+    from custom_components.alula.pyalula import PartitionStatus
+
+    base = {"readyToArm": True, "systemTrouble": False, "lowBatteryZones": False}
+    base.update(raw)
+    return PartitionStatus.from_mfd(0, base)
+
+
+async def test_partition_sensors_created_with_values(
+    hass: HomeAssistant,
+    mock_client,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Ready to arm / battery / system trouble come from partitionStatus."""
+    mock_client.partition_status = _partition(
+        readyToArm=False, systemTrouble=True, lowBatteryZones=True
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    ready = entity_registry.async_get_entity_id(
+        "binary_sensor", "alula", f"alula_{PANEL_ID}_ready_to_arm"
+    )
+    battery = entity_registry.async_get_entity_id(
+        "binary_sensor", "alula", f"alula_{PANEL_ID}_low_battery"
+    )
+    trouble = entity_registry.async_get_entity_id(
+        "binary_sensor", "alula", f"alula_{PANEL_ID}_system_trouble"
+    )
+    assert hass.states.get(ready).state == STATE_OFF
+    assert hass.states.get(battery).state == STATE_ON
+    assert hass.states.get(trouble).state == STATE_ON
+    assert hass.states.get(battery).attributes["device_class"] == "battery"
+    assert hass.states.get(trouble).attributes["device_class"] == "problem"
+    assert entity_registry.async_get(trouble).entity_category == "diagnostic"
+
+
+async def test_partition_sensors_absent_without_partition_status(
+    hass: HomeAssistant,
+    mock_client,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Panels that never answer partitionStatus get no partition sensors."""
+    mock_client.partition_status = None
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert (
+        entity_registry.async_get_entity_id(
+            "binary_sensor", "alula", f"alula_{PANEL_ID}_ready_to_arm"
+        )
+        is None
+    )
+
+
+async def test_partition_sensor_unavailable_when_status_goes_stale(
+    hass: HomeAssistant,
+    mock_client,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A stale snapshot makes the sensors unavailable instead of lying."""
+    mock_client.partition_status = _partition()
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    ready = entity_registry.async_get_entity_id(
+        "binary_sensor", "alula", f"alula_{PANEL_ID}_ready_to_arm"
+    )
+    assert hass.states.get(ready).state == STATE_ON
+
+    stale = _partition()
+    stale.received_at -= 10_000
+    mock_client.partition_status = stale
+    await _tick(hass, freezer)
+    assert hass.states.get(ready).state == STATE_UNAVAILABLE
+
+
+async def test_partition_sensor_missing_flag_is_unavailable(
+    hass: HomeAssistant,
+    mock_client,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A panel that omits a flag shows that sensor unavailable, not off."""
+    from custom_components.alula.pyalula import PartitionStatus
+
+    mock_client.partition_status = PartitionStatus.from_mfd(0, {"lowBatteryZones": False})
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    ready = entity_registry.async_get_entity_id(
+        "binary_sensor", "alula", f"alula_{PANEL_ID}_ready_to_arm"
+    )
+    battery = entity_registry.async_get_entity_id(
+        "binary_sensor", "alula", f"alula_{PANEL_ID}_low_battery"
+    )
+    assert hass.states.get(ready).state == STATE_UNAVAILABLE
+    assert hass.states.get(battery).state == STATE_OFF

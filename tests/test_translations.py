@@ -23,9 +23,23 @@ def test_exception_translation_keys_exist() -> None:
     exceptions = _strings()["exceptions"]
     used: set[str] = set()
     for py in INTEGRATION.glob("*.py"):
-        used.update(re.findall(r'translation_key="([a-z_]+)"', py.read_text()))
+        # Exceptions pass translation_domain=DOMAIN; entity descriptions don't.
+        used.update(
+            re.findall(
+                r'translation_domain=DOMAIN,\s*translation_key="([a-z_]+)"',
+                py.read_text(),
+            )
+        )
     assert used, "expected translated exceptions"
     assert used <= exceptions.keys(), used - exceptions.keys()
+
+
+def test_entity_translation_keys_exist() -> None:
+    names = _strings()["entity"]["binary_sensor"]
+    source = (INTEGRATION / "binary_sensor.py").read_text()
+    used = set(re.findall(r'translation_key="([a-z_]+)"', source))
+    assert used, "expected translated entity names"
+    assert used <= names.keys(), used - names.keys()
 
 
 def test_flow_error_keys_exist() -> None:
