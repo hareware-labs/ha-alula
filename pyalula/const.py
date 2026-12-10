@@ -53,3 +53,10 @@ REQUEST_TIMEOUT = 15       # seconds, REST calls
 WS_CONNECT_TIMEOUT = 10    # seconds, WebSocket handshake
 WS_RESPONSE_TIMEOUT = 5    # seconds, wait for panel push after zone request
 TOKEN_REFRESH_BUFFER = 300  # refresh token this many seconds before expiry
+COMMAND_TIMEOUT = 10        # seconds, wait for panel ack/nak after an arm/disarm command
+
+# -------------------------------------------------------------------
+# Partition arming (what the official Alula Security app sends)
+# -------------------------------------------------------------------
+PARTITION_COUNT = 8         # partitions[] is a fixed-length boolean mask
+ARM_LEVEL_NAMES = {1: "disarm", 2: "stay", 3: "night", 4: "away"}

@@ -6,7 +6,7 @@ Usage:
     ALULA_USER=you@example.com ALULA_PASS=secret python -m pyalula.arm_cli arm stay
     ALULA_USER=you@example.com ALULA_PASS=secret python -m pyalula.arm_cli arm night
     ALULA_USER=you@example.com ALULA_PASS=secret python -m pyalula.arm_cli disarm
-    ALULA_USER=you@example.com ALULA_PASS=secret python -m pyalula.arm_cli disarm --pin 1234
+    ALULA_USER=you@example.com ALULA_PASS=secret python -m pyalula.arm_cli disarm --pin 1234  # legacy fallback only
 """
 
 import argparse
@@ -73,7 +73,7 @@ async def main() -> None:
     )
     parser.add_argument(
         "--pin",
-        help="Disarm PIN code (prompted interactively if not provided)",
+        help="Optional disarm PIN, only used for the legacy fallback on panels that do not support partitionArmingLevelChange (pass --pin '' to be prompted)",
     )
     parser.add_argument(
         "--wait",
@@ -102,7 +102,9 @@ async def main() -> None:
         sys.exit(1)
 
     pin = None
-    if args.command == "disarm":
+    if args.command == "disarm" and args.pin is not None:
+        # Optional: partitionArmingLevelChange needs no PIN. A PIN is only used
+        # for the legacy changeArmingLevelUsingCode fallback on older panels.
         pin = args.pin or getpass.getpass("PIN: ")
         if not pin.isdigit():
             print("PIN must be numeric.")

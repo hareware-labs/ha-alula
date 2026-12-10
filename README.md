@@ -7,7 +7,9 @@ A [Home Assistant](https://www.home-assistant.io/) custom integration for [Alula
 - **Alarm control panel** entity with arm away, arm home, arm night, and disarm
 - **Binary sensor** entities for each zone (doors, motion, glass break, smoke, CO)
 - Near-instant state updates via WebSocket push events
-- PIN code support for disarming
+- Arm/disarm via `partitionArmingLevelChange` (the command the official Alula app sends), which Connect+ panels require; falls back to the legacy commands on panels that do not support it
+- Panel rejections (`nak`) are reported as errors in Home Assistant instead of failing silently
+- Optional PIN for disarming (only used by the legacy fallback)
 
 ## Installation
 

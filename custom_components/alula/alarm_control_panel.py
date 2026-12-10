@@ -12,6 +12,7 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -20,7 +21,7 @@ from .const import DATA_CLIENT, DATA_COORDINATOR, DOMAIN
 from .coordinator import AlulaCoordinator
 
 try:
-    from pyalula import AlulaClient, AlarmPanel, ArmState
+    from pyalula import AlulaApiError, AlulaClient, AlarmPanel, ArmState
 except ImportError:
     pass
 
@@ -91,21 +92,25 @@ class AlulaAlarmPanel(CoordinatorEntity[AlulaCoordinator], AlarmControlPanelEnti
             return None
         return _STATE_MAP.get(self.coordinator.data.arm_state)
 
+    async def _run(self, action: str, coro) -> None:
+        """Run an arm/disarm command; surface panel rejections in the UI."""
+        try:
+            await coro
+        except AlulaApiError as err:
+            raise HomeAssistantError(f"Alula could not {action}: {err}") from err
+        finally:
+            await self.coordinator.async_request_refresh()
+
     async def async_alarm_disarm(self, code: str | None = None) -> None:
-        if not code:
-            _LOGGER.error("Disarm requires a PIN code")
-            return
-        await self._client.disarm(pin=code)
-        await self.coordinator.async_request_refresh()
+        # The PIN is optional: partitionArmingLevelChange needs none. If given,
+        # it is only used for the legacy changeArmingLevelUsingCode fallback.
+        await self._run("disarm", self._client.disarm(pin=code or None))
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
-        await self._client.arm("away")
-        await self.coordinator.async_request_refresh()
+        await self._run("arm away", self._client.arm("away"))
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
-        await self._client.arm("stay")
-        await self.coordinator.async_request_refresh()
+        await self._run("arm home", self._client.arm("stay"))
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
-        await self._client.arm("night")
-        await self.coordinator.async_request_refresh()
+        await self._run("arm night", self._client.arm("night"))

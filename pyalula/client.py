@@ -3,7 +3,8 @@
 Authentication:  OAuth2 password grant  →  POST /oauth/token
 Panel state:     REST polling            →  GET /rest/v1/devices
 Zone state:      WebSocket request/reply →  wss://api.alula.net/ws/v1
-Arm / disarm:    WebSocket write         →  wss://api.alula.net/ws/v1
+Arm / disarm:    WebSocket command       →  wss://api.alula.net/ws/v1
+                 (partitionArmingLevelChange, with legacy fallbacks)
 """
 
 from __future__ import annotations
@@ -18,6 +19,9 @@ import aiohttp
 
 from .const import (
     ARM_LEVEL_AWAY,
+    ARM_LEVEL_NAMES,
+    COMMAND_TIMEOUT,
+    PARTITION_COUNT,
     ARM_LEVEL_DISARM,
     ARM_LEVEL_NIGHT,
     ARM_LEVEL_STAY,
@@ -75,6 +79,42 @@ class AlulaApiError(Exception):
     """Unexpected API / network error."""
 
 
+class AlulaCommandError(AlulaApiError):
+    """The panel rejected a command (``nak``).
+
+    ``reasons`` is the panel's ``nakReasons`` list, e.g.
+    ``[{"reason": "Unsupported command"}]``.
+    """
+
+    def __init__(self, message: str, reasons: list | None = None) -> None:
+        super().__init__(message)
+        self.reasons = reasons or []
+
+    @property
+    def unsupported(self) -> bool:
+        """True if the panel does not understand this command at all."""
+        text = " ".join(_nak_text(r) for r in self.reasons).lower()
+        return "unsupported command" in text or "unknown panel data code" in text
+
+
+def _nak_text(reason: Any) -> str:
+    if isinstance(reason, dict):
+        data = reason.get("data")
+        if isinstance(data, dict) and data.get("reason"):
+            return str(data["reason"])
+        return str(reason.get("reason", reason))
+    return str(reason)
+
+
+def _redact(msg: dict) -> dict:
+    """Copy of an outgoing WS message with any PIN masked, for logging."""
+    send = msg.get("send")
+    if isinstance(send, dict) and isinstance(send.get("payload"), dict) and "pin" in send["payload"]:
+        payload = {**send["payload"], "pin": "****"}
+        return {**msg, "send": {**send, "payload": payload}}
+    return msg
+
+
 class AlulaClient:
     """Async client for the Alula alarm panel API.
 
@@ -115,6 +155,9 @@ class AlulaClient:
 
         # Panel id cache (filled after first get_panel_status)
         self._panel_id: str | None = None
+
+        # Outstanding arm/disarm commands awaiting an ack/nak, keyed by requestId
+        self._pending_commands: dict[str, asyncio.Future] = {}
 
         # Optional callback fired when keypad indicates an arm state transition
         self.on_arm_state_change: callable | None = None
@@ -335,8 +378,19 @@ class AlulaClient:
             self._ws_ready.set()
             return
 
+        # Replies (ack/nak) to commands we are waiting on
+        self._resolve_pending(msg)
+
         # All other messages: ingest zone/arm state data
         self._ingest_zone_data(msg)
+
+    def _resolve_pending(self, msg: dict) -> None:
+        data = (msg.get("event") or {}).get("data") or {}
+        if not isinstance(data, dict) or data.get("cmdrsp") not in ("ack", "nak"):
+            return
+        fut = self._pending_commands.get(data.get("requestId"))
+        if fut is not None and not fut.done():
+            fut.set_result(data)
 
     def _ingest_zone_data(self, msg: dict) -> None:
         """Extract and cache zone/arm state from any WS message.
@@ -504,38 +558,142 @@ class AlulaClient:
 
     async def arm(self, mode: str, user_number: int = 0,
                   silent: bool = False, no_entry_delay: bool = False,
-                  device_id: str | None = None) -> None:
+                  device_id: str | None = None,
+                  partitions: list[int] | None = None) -> None:
         """Arm the panel.
+
+        Sends ``partitionArmingLevelChange`` (what the official Alula Security
+        app uses; required by Connect+ panels). If the panel replies that the
+        command is unsupported, falls back to the legacy ``writeMfd armingLevel``.
 
         :param mode: 'away', 'home'/'stay', or 'night'
         :param user_number: helix user index (0 = master)
         :param silent: arm without sounding exit beeps
         :param no_entry_delay: bypass entry delay
+        :param partitions: 1-based partition numbers to arm (default: [1])
+        :raises AlulaCommandError: if the panel rejects the command
         """
         level = _ARM_MODE_MAP.get(mode.lower())
-        if level is None:
+        if level is None or level == ARM_LEVEL_DISARM:
             raise ValueError(
                 f"Invalid arm mode {mode!r}. Use: away, stay/home, night"
             )
-        await self._send_arming_level(
-            level, user_number, silent, no_entry_delay, device_id
-        )
+        try:
+            await self._send_partition_arming_level(
+                level, user_number, silent, no_entry_delay, device_id, partitions
+            )
+        except AlulaCommandError as err:
+            if not err.unsupported:
+                raise
+            _LOGGER.debug("partitionArmingLevelChange unsupported; using legacy writeMfd")
+            await self._send_arming_level(
+                level, user_number, silent, no_entry_delay, device_id
+            )
 
-    async def disarm(self, pin: str | list[str],
+    async def disarm(self, pin: str | list[str] | None = None,
                      silent: bool = False, no_entry_delay: bool = False,
-                     device_id: str | None = None) -> None:
+                     device_id: str | None = None,
+                     partitions: list[int] | None = None) -> None:
         """Disarm the panel.
 
-        :param pin: user PIN code as a string ('1234') or list of digit strings (['1','2','3','4'])
+        Sends ``partitionArmingLevelChange`` (no PIN needed: the panel
+        authorizes the logged-in account, as with the official app). If the
+        panel reports the command as unsupported and a ``pin`` was given, falls
+        back to the legacy ``changeArmingLevelUsingCode``.
+
+        :param pin: optional user PIN ('1234' or ['1','2','3','4']); only used
+            for the legacy fallback
+        :raises AlulaCommandError: if the panel rejects the command
         """
+        try:
+            await self._send_partition_arming_level(
+                ARM_LEVEL_DISARM, 0, silent, no_entry_delay, device_id, partitions
+            )
+        except AlulaCommandError as err:
+            if not (err.unsupported and pin):
+                raise
+            _LOGGER.debug("partitionArmingLevelChange unsupported; using legacy PIN disarm")
+            await self._send_disarm_with_code(pin, silent, no_entry_delay, device_id)
+
+    # ------------------------------------------------------------------
+    # Command senders
+    # ------------------------------------------------------------------
+
+    async def _send_command(self, inner: dict, timeout: float = COMMAND_TIMEOUT) -> dict | None:
+        """Send a device.helix command and wait for the panel's ack/nak.
+
+        Returns the ack payload, or None if no reply arrived in time (the
+        command may still have taken effect; callers should re-poll state).
+
+        :raises AlulaCommandError: on ``nak``
+        """
+        request_id = inner.setdefault("requestId", str(uuid.uuid4()))
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending_commands[request_id] = fut
+        try:
+            await self._ws_send({"channel": WS_CHANNEL, "id": str(uuid.uuid4()), "send": inner})
+            try:
+                reply = await asyncio.wait_for(fut, timeout)
+            except asyncio.TimeoutError:
+                _LOGGER.warning("No reply from panel to %s within %ss", inner.get("cmdrsp"), timeout)
+                return None
+        finally:
+            self._pending_commands.pop(request_id, None)
+
+        if reply.get("cmdrsp") == "nak":
+            reasons = (reply.get("payload") or {}).get("nakReasons") or []
+            text = "; ".join(_nak_text(r) for r in reasons) or "rejected"
+            raise AlulaCommandError(f"Panel rejected {inner.get('cmdrsp')}: {text}", reasons)
+        return reply
+
+    async def _send_partition_arming_level(
+        self,
+        level: int,
+        user_number: int,
+        silent: bool,
+        no_entry_delay: bool,
+        device_id: str | None,
+        partitions: list[int] | None,
+    ) -> None:
         dev_id = device_id or self._panel_id
         if not dev_id:
             raise AlulaApiError("Panel ID unknown — call get_panel_status() first")
+        await self._ensure_ws()
 
+        wanted = set(partitions or [1])
+        mask = [(i + 1) in wanted for i in range(PARTITION_COUNT)]
+        inner = {
+            "deviceId": dev_id,
+            "cmdrsp": "partitionArmingLevelChange",
+            "payload": {
+                "armingLevel": ARM_LEVEL_NAMES[level],
+                "armingLevelValue": level,
+                "partitions": mask,
+                "authType": "user",
+                "userNumber": user_number,
+                "armSilent": silent,
+                "noEntryDelay": no_entry_delay,
+                "forceArm": False,
+                "silentProtest": False,
+            },
+        }
+        await self._send_command(inner)
+        _LOGGER.debug("Panel accepted partitionArmingLevelChange %s", ARM_LEVEL_NAMES[level])
+
+    async def _send_disarm_with_code(
+        self,
+        pin: str | list[str],
+        silent: bool,
+        no_entry_delay: bool,
+        device_id: str | None,
+    ) -> None:
+        """Legacy disarm: ``changeArmingLevelUsingCode`` with the user PIN."""
+        dev_id = device_id or self._panel_id
+        if not dev_id:
+            raise AlulaApiError("Panel ID unknown — call get_panel_status() first")
         await self._ensure_ws()
 
         pin_digits = list(pin) if isinstance(pin, str) else [str(d) for d in pin]
-
         inner = {
             "deviceId": dev_id,
             "cmdrsp": "changeArmingLevelUsingCode",
@@ -545,11 +703,8 @@ class AlulaClient:
                 "noEntryDelay": no_entry_delay,
                 "pin": pin_digits,
             },
-            "requestId": str(uuid.uuid4()),
         }
-        msg = {"channel": WS_CHANNEL, "id": str(uuid.uuid4()), "send": inner}
-        await self._ws_send(msg)
-        _LOGGER.debug("Sent changeArmingLevelUsingCode (disarm) to panel %s", dev_id)
+        await self._send_command(inner)
 
     async def _send_arming_level(
         self,
@@ -559,10 +714,10 @@ class AlulaClient:
         no_entry_delay: bool,
         device_id: str | None,
     ) -> None:
+        """Legacy arm: ``writeMfd armingLevel``."""
         dev_id = device_id or self._panel_id
         if not dev_id:
             raise AlulaApiError("Panel ID unknown — call get_panel_status() first")
-
         await self._ensure_ws()
 
         inner = {
@@ -577,11 +732,10 @@ class AlulaClient:
                     "noEntryDelay": no_entry_delay,
                 },
             }],
+            # Preserve the original behaviour: legacy writes carry the API user id.
             "requestId": self._user_id or str(uuid.uuid4()),
         }
-        msg = {"channel": WS_CHANNEL, "id": str(uuid.uuid4()), "send": inner}
-        await self._ws_send(msg)
-        _LOGGER.debug("Sent armingLevel %d to panel %s", level, dev_id)
+        await self._send_command(inner)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -613,7 +767,7 @@ class AlulaClient:
     async def _ws_send(self, msg: dict) -> None:
         if self._ws is None or self._ws.closed:
             raise AlulaApiError("WebSocket not connected")
-        _LOGGER.debug("WS >>>: %s", msg)
+        _LOGGER.debug("WS >>>: %s", _redact(msg))
         await self._ws.send_json(msg)
 
     @staticmethod
