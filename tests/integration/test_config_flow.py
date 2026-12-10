@@ -22,7 +22,11 @@ from custom_components.alula.const import (
     DOMAIN,
 )
 from custom_components.alula.local_code import verify_code
-from custom_components.alula.pyalula import AlulaApiError, AlulaAuthError
+from custom_components.alula.pyalula import (
+    AlulaApiError,
+    AlulaAuthError,
+    AlulaPanelNotFoundError,
+)
 
 from .conftest import PASSWORD, USERNAME
 
@@ -186,6 +190,76 @@ async def test_reconfigure_wrong_account(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
     assert config_entry.data[CONF_PASSWORD] == PASSWORD
+
+
+async def test_user_flow_unknown_panel_id(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """A panel id that isn't on the account is a form error, not a silent default."""
+    original = mock_client.get_panel_status.side_effect
+
+    def lookup(panel_id=None):
+        if panel_id == "typo":
+            raise AlulaPanelNotFoundError("Panel ID not found on this account")
+        return original(panel_id)
+
+    mock_client.get_panel_status.side_effect = lookup
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD, CONF_PANEL_ID: "typo"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_PANEL_ID: "panel_not_found"}
+    mock_client.close.assert_awaited()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD, CONF_PANEL_ID: "real"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PANEL_ID] == "real"
+    mock_client.get_panel_status.assert_awaited_with(panel_id="real")
+
+
+async def test_reconfigure_unknown_panel_id(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    """Reconfigure validates the panel id too."""
+    mock_client.get_panel_status.side_effect = AlulaPanelNotFoundError("nope")
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: USERNAME, CONF_PASSWORD: "pw2", CONF_PANEL_ID: "typo"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_PANEL_ID: "panel_not_found"}
+    assert config_entry.data[CONF_PASSWORD] == PASSWORD
+
+
+@pytest.mark.parametrize("stored_unique_id", [None, f" {USERNAME} "])
+async def test_reconfigure_legacy_unique_id(
+    hass: HomeAssistant, mock_client: MagicMock, stored_unique_id: str | None
+) -> None:
+    """Entries with no or unnormalized unique_id can still be reconfigured."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+        unique_id=stored_unique_id,
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: "pw2"}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_PASSWORD] == "pw2"
 
 
 async def test_reconfigure_cannot_connect(

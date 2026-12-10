@@ -39,6 +39,7 @@ async def test_diagnostics_redacts_secrets(
         options["code_salt"],
         "SN-999",
         "1 Secret Street",
+        '"Home"',  # the panel's friendly name (fixture name "Home")
     ):
         assert secret not in dumped, secret
 
@@ -51,6 +52,7 @@ async def test_diagnostics_redacts_secrets(
     assert entry["title"] == REDACTED
 
     assert diag["panel"]["id"] == REDACTED
+    assert diag["panel"]["name"] == REDACTED
     assert diag["panel"]["arm_state"] == "disarm"
     assert diag["panel"]["zone_count"] == 2
     assert diag["panel"]["zones"][0]["name"] == "Front Door"

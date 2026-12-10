@@ -19,3 +19,8 @@ CONF_CODE_ITERATIONS: Final = "code_iterations"
 DEFAULT_SCAN_INTERVAL: Final = 30  # seconds
 
 MANUFACTURER: Final = "Alula"
+
+
+def normalize_unique_id(username: str) -> str:
+    """The config entry unique_id for an Alula account email."""
+    return str(username).strip().lower()

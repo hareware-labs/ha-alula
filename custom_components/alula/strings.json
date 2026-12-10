@@ -43,7 +43,8 @@
     "error": {
       "invalid_auth": "Invalid email or password. Please check your credentials.",
       "cannot_connect": "Could not connect to the Alula API. Please check your internet connection.",
-      "unknown": "An unexpected error occurred. Check the Home Assistant logs for details."
+      "unknown": "An unexpected error occurred. Check the Home Assistant logs for details.",
+      "panel_not_found": "No panel with this ID was found on the Alula account. Check the ID, or leave it blank to use the first panel."
     },
     "abort": {
       "already_configured": "This Alula account is already configured.",
@@ -89,6 +90,9 @@
     },
     "invalid_code": {
       "message": "Invalid or missing alarm code for {entity_id}."
+    },
+    "command_unconfirmed": {
+      "message": "The panel did not confirm the command. Check the alarm state."
     }
   }
 }

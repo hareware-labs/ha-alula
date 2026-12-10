@@ -9,7 +9,7 @@ from homeassistant.const import CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN
+from .const import DOMAIN, normalize_unique_id
 from .coordinator import AlulaConfigEntry, AlulaCoordinator
 
 # hareware-dist: pyalula is vendored in ./pyalula (copied from the repo-root
@@ -59,18 +59,21 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AlulaConfigEntry) -> b
         return False
 
     if entry.version == 1 and entry.minor_version < 2:
+        # Upstream stored username.lower() without strip(), or nothing at all.
         unique_id = entry.unique_id
-        if unique_id is None:
-            candidate = str(entry.data[CONF_USERNAME]).strip().lower()
+        source = unique_id if unique_id is not None else entry.data[CONF_USERNAME]
+        candidate = normalize_unique_id(source)
+        if candidate != unique_id:
             taken = any(
-                other.unique_id == candidate
+                other.unique_id is not None
+                and normalize_unique_id(other.unique_id) == candidate
                 for other in hass.config_entries.async_entries(DOMAIN)
                 if other.entry_id != entry.entry_id
             )
             if taken:
                 _LOGGER.warning(
                     "Another Alula entry already uses this account; "
-                    "leaving the unique ID of entry %s unset",
+                    "leaving the unique ID of entry %s unchanged",
                     entry.entry_id,
                 )
             else:

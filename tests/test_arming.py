@@ -12,7 +12,16 @@ import logging
 
 import pytest
 
-from pyalula import AlulaClient, AlulaCommandError
+import time
+
+import pyalula.client as client_mod
+from pyalula import (
+    AlulaAuthError,
+    AlulaClient,
+    AlulaCommandError,
+    AlulaCommandTimeout,
+)
+from pyalula.models import ArmState
 
 PANEL = "panel-id"
 
@@ -156,7 +165,9 @@ async def test_arm_falls_back_to_legacy_write_mfd(client):
     legacy = ws.sent[1]["send"]
     assert legacy["payload"][0]["name"] == "armingLevel"
     assert legacy["payload"][0]["value"]["armingLevelValue"] == 4
-    assert legacy["requestId"] == "user-id"  # original behaviour preserved
+    # A fresh correlation id per command, not the (shared) API user id.
+    assert legacy["requestId"] != "user-id"
+    assert len(legacy["requestId"]) == 36
 
 
 async def test_connect_plus_legacy_nak_surfaces(client):
@@ -214,3 +225,106 @@ async def test_unrelated_messages_do_not_resolve_commands(client):
     )
     await client._handle_ws_message({"event": {"data": {"cmdrsp": "ack", "requestId": "other"}}})
     assert not fut.done()
+
+
+# --- review fixes -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("call", ["arm", "disarm"])
+async def test_no_ack_raises_command_timeout(client, monkeypatch, call):
+    """No ack within COMMAND_TIMEOUT is not success, and never falls back."""
+    monkeypatch.setattr(client_mod, "COMMAND_TIMEOUT", 0.05)
+    ws = attach(client, lambda inner: None)
+    with pytest.raises(AlulaCommandTimeout):
+        if call == "arm":
+            await client.arm("away")
+        else:
+            await client.disarm(pin="1234")
+    assert cmds(ws) == ["partitionArmingLevelChange"]  # no legacy retry
+
+
+async def test_legacy_no_ack_raises_command_timeout(client, monkeypatch):
+    monkeypatch.setattr(client_mod, "COMMAND_TIMEOUT", 0.05)
+
+    def responder(inner):
+        if inner["cmdrsp"] == "partitionArmingLevelChange":
+            return nak("Unsupported command")
+        return None
+
+    ws = attach(client, responder)
+    with pytest.raises(AlulaCommandTimeout):
+        await client.arm("away")
+    assert cmds(ws) == ["partitionArmingLevelChange", "writeMfd"]
+
+
+async def test_concurrent_legacy_commands_do_not_share_request_id(client):
+    """Two legacy writes in flight must each get their own reply."""
+    replies: list[dict] = []
+
+    def responder(inner):
+        if inner["cmdrsp"] == "partitionArmingLevelChange":
+            return nak("Unsupported command")
+        replies.append(inner)
+        return None  # answered below, out of order
+
+    ws = attach(client, responder)
+    t1 = asyncio.create_task(client.arm("away"))
+    t2 = asyncio.create_task(client.arm("stay"))
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert len(replies) == 2
+    assert replies[0]["requestId"] != replies[1]["requestId"]
+    for inner in reversed(replies):
+        await client._handle_ws_message(
+            {"event": {"data": {"cmdrsp": "ack", "requestId": inner["requestId"]}}}
+        )
+    await asyncio.wait_for(asyncio.gather(t1, t2), 1)
+    assert cmds(ws).count("writeMfd") == 2
+
+
+async def test_auth_error_before_send_is_flagged_not_sent(monkeypatch):
+    """A rejected token refresh while connecting means nothing reached the panel."""
+    c = AlulaClient()
+    c._panel_id = PANEL
+    c._access_token = "old"
+    c._refresh_token = "refresh"
+    c._token_expires_at = time.monotonic() + 10  # inside the refresh buffer
+
+    async def rejected(payload):
+        raise AlulaAuthError("Auth failed: invalid_grant")
+
+    monkeypatch.setattr(c, "_token_request", rejected)
+    ws = attach(c, ack)
+    with pytest.raises(AlulaAuthError) as exc:
+        await c.disarm()
+    assert exc.value.command_not_sent is True
+    assert ws.sent == []
+
+
+def test_auth_error_defaults_to_possibly_sent():
+    assert AlulaAuthError("x").command_not_sent is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("disarm", ArmState.DISARMED),
+        ("STAY", ArmState.ARMED_HOME),
+        ("away", ArmState.ARMED_AWAY),
+        ("night", ArmState.ARMED_NIGHT),
+        ("triggered", ArmState.TRIGGERED),
+        ("instant", ArmState.UNKNOWN),
+        (None, ArmState.UNKNOWN),
+        (4, ArmState.UNKNOWN),
+    ],
+)
+def test_arm_state_from_api(raw, expected):
+    """Unknown or missing armingLevel is UNKNOWN, never DISARMED."""
+    assert ArmState.from_api(raw) is expected
+
+
+def test_unknown_arm_state_warns_once(caplog):
+    with caplog.at_level(logging.WARNING, logger="pyalula.models"):
+        for _ in range(3):
+            ArmState.from_api("weird-level-xyz")
+    assert caplog.text.count("weird-level-xyz") == 1
