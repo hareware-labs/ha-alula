@@ -7,6 +7,8 @@ on:
 
 jobs:
   publish:
+    # PyPI trusted publishing is configured for the upstream repo only.
+    if: github.repository == 'pschorf/ha-alula'
     runs-on: ubuntu-latest
     permissions:
       contents: read
