@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a new feature or support for another panel.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you want to do and why you can't today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How it could work in Home Assistant (entity, option, action).
+    validations:
+      required: true
+  - type: input
+    id: panel
+    attributes:
+      label: Panel model
+      placeholder: "Connect+, Helix, ..."
+  - type: textarea
+    id: app
+    attributes:
+      label: Does the official Alula app support this?
+      description: The integration can only do what the Alula cloud API allows. If the app can do it, say where.
