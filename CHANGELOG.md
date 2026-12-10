@@ -37,11 +37,14 @@ First release of this fork. Changes are relative to upstream `pyalula` 0.1.2.
 - Concurrent legacy commands no longer share a request ID.
 - An expired token during a command signs in again and retries once instead of asking to re-authenticate.
 - Reconfigure works for entries created by upstream.
+- A connection lost after a command was sent is reported as unconfirmed, not failed.
+- A closed client cannot be reopened by a late re-login, so no stray connection is left after unloading.
 - The integration stops updating after the WebSocket drops ([pschorf/ha-alula#1](https://github.com/pschorf/ha-alula/issues/1)). The WebSocket now sends a heartbeat and reconnects on the next poll or command.
 - Commands waiting for a reply fail at once when the WebSocket drops, instead of waiting for the timeout.
 - An expired or revoked token triggers one sign-in with the stored credentials before Home Assistant asks for reauthentication. Concurrent token refreshes are serialized.
 
 ### Security
+- Diagnostics redact the panel and zone names.
 
 - PINs and access and refresh tokens are masked in logs.
 

@@ -182,6 +182,14 @@ class AlulaConfigFlow(ConfigFlow, domain=DOMAIN):
                 entry.unique_id
             ) != normalize_unique_id(data[CONF_USERNAME]):
                 return self.async_abort(reason="wrong_account")
+            if entry.unique_id is None and any(
+                other.entry_id != entry.entry_id
+                and other.unique_id is not None
+                and normalize_unique_id(other.unique_id)
+                == normalize_unique_id(data[CONF_USERNAME])
+                for other in self._async_current_entries(include_ignore=False)
+            ):
+                return self.async_abort(reason="already_configured")
             if not (
                 errors := await _async_validate_login(
                     data[CONF_USERNAME], data[CONF_PASSWORD], data.get(CONF_PANEL_ID)

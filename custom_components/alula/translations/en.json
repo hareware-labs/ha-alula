@@ -93,6 +93,9 @@
     },
     "command_unconfirmed": {
       "message": "The panel did not confirm the command. Check the alarm state."
+    },
+    "panel_not_found": {
+      "message": "The configured Panel ID is not on the Alula account. Use Reconfigure to correct it or clear it."
     }
   }
 }

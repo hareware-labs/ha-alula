@@ -76,7 +76,8 @@ async def async_get_config_entry_diagnostics(
             "zones": [
                 {
                     "id": zone.id,
-                    "name": zone.name,
+                    # Zone names often name people or rooms.
+                    "name": REDACTED,
                     "zone_type": zone.zone_type.value,
                     "is_open": zone.is_open,
                     "is_bypassed": zone.is_bypassed,

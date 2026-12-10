@@ -198,7 +198,7 @@ Replace `alarm_control_panel.alula_panel` with your entity ID. If you set a code
 | Disarm fails on an older panel with `Unsupported command` | The panel needs a PIN for disarm. | Set the alarm code to your panel user code. |
 | No zone sensors | Connect+ panels reject zone status requests. The log shows `Panel <id> rejected all <n> zone requests (...); zone polling is disabled for this session` once. | Expected on Connect+. Arm and disarm are not affected. |
 | `The panel did not confirm the command. Check the alarm state.` | The panel did not answer within 10 seconds. The command may still have taken effect. | Check the alarm state before retrying. If it keeps happening, check the panel's connection in the Alula app. |
-| Setup retries with `Panel ID not found` | The saved Panel ID is not on the account. | Use **⋮ > Reconfigure** to correct it, or clear it to use the first panel. |
+| `The configured Panel ID is not on the Alula account.` | The saved Panel ID is not on the account. Setup stops instead of retrying. | Use **⋮ > Reconfigure** to correct it, or clear it to use the first panel. |
 | Home Assistant asks to re-authenticate | Alula rejected the stored password, even after one automatic sign-in retry. | Enter the current password. |
 | Setup: `Invalid email or password. Please check your credentials.` | Wrong credentials. | Sign in to the Alula app with the same email and password. |
 | Setup: `Could not connect to the Alula API. Please check your internet connection.` | Home Assistant cannot reach the Alula cloud. | Check DNS and outbound HTTPS to `api.alula.net` and `api.alulaprod.com`. |

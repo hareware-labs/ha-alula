@@ -9,11 +9,17 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_PANEL_ID, DEFAULT_SCAN_INTERVAL, DOMAIN
-from .pyalula import AlarmPanel, AlulaApiError, AlulaAuthError, AlulaClient
+from .pyalula import (
+    AlarmPanel,
+    AlulaApiError,
+    AlulaAuthError,
+    AlulaClient,
+    AlulaPanelNotFoundError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -110,6 +116,18 @@ class AlulaCoordinator(DataUpdateCoordinator[AlarmPanel]):
             return await self.client.get_panel_status(panel_id=self._panel_id)
         except AlulaAuthError:
             raise
+        except AlulaPanelNotFoundError as err:
+            # Setup with a panel id that is not on the account: stop retrying
+            # and point the user at Reconfigure. Later polls stay UpdateFailed.
+            if self.data is None:
+                raise ConfigEntryError(
+                    translation_domain=DOMAIN, translation_key="panel_not_found"
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err) or type(err).__name__},
+            ) from err
         except (AlulaApiError, *_TRANSPORT_ERRORS) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,

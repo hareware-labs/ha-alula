@@ -40,6 +40,8 @@ async def test_diagnostics_redacts_secrets(
         "SN-999",
         "1 Secret Street",
         '"Home"',  # the panel's friendly name (fixture name "Home")
+        '"Front Door"',  # zone names (fixture zones)
+        '"Hall Motion"',
     ):
         assert secret not in dumped, secret
 
@@ -55,6 +57,7 @@ async def test_diagnostics_redacts_secrets(
     assert diag["panel"]["name"] == REDACTED
     assert diag["panel"]["arm_state"] == "disarm"
     assert diag["panel"]["zone_count"] == 2
-    assert diag["panel"]["zones"][0]["name"] == "Front Door"
+    assert diag["panel"]["zones"][0]["name"] == REDACTED
+    assert diag["panel"]["zones"][0]["zone_type"] == "door"
     assert diag["coordinator"]["last_update_success"] is True
     assert diag["client"]["ws_connected"] is False

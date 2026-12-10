@@ -16,7 +16,7 @@ import pytest
 from yarl import URL
 
 import pyalula.client as client_mod
-from pyalula import AlulaApiError, AlulaAuthError, AlulaClient, PartitionStatus
+from pyalula import AlulaCommandTimeout, AlulaApiError, AlulaAuthError, AlulaClient, PartitionStatus
 
 PANEL = "panel-id"
 TOKEN = "SECRET-ACCESS-TOKEN-123"
@@ -255,7 +255,8 @@ async def test_pending_command_fails_fast_when_socket_dies(fast):
     await settle()
     assert c._pending_commands  # waiting for ack
     session.sockets[0].drop()
-    with pytest.raises(AlulaApiError, match="connection lost"):
+    # Sent but never confirmed: reported as unconfirmed, quickly.
+    with pytest.raises(AlulaCommandTimeout):
         await asyncio.wait_for(task, 1)  # not COMMAND_TIMEOUT (10 s)
     assert c._pending_commands == {}
     await c.close()
@@ -816,3 +817,20 @@ async def test_unknown_panel_id_raises(monkeypatch):
     assert c._panel_id is None
     assert (await c.get_panel_status(panel_id="p2")).id == "p2"
     assert (await c.get_panel_status()).id == "p1"  # default: first panel
+
+
+# --- review round 2 -----------------------------------------------------------
+async def test_login_after_close_raises(fast):
+    """close() is terminal: a racing re-login must not reopen anything."""
+    c, session = make_client(connect_plus)
+    await c.close()
+    with pytest.raises(AlulaApiError, match="closed"):
+        await c.login("user@example.com", "pw")
+
+
+async def test_no_new_session_after_close():
+    c = AlulaClient()
+    await c.close()
+    with pytest.raises(AlulaApiError, match="closed"):
+        c._get_session()
+    assert c._session is None

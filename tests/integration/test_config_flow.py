@@ -357,3 +357,32 @@ async def test_options_change_reloads_entry(
     assert mock_client.login.await_count == 2
     state = hass.states.get("alarm_control_panel.home")
     assert state.attributes["code_format"] == "number"
+
+
+async def test_reconfigure_no_unique_id_rejects_duplicate_account(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """A migrated entry without unique_id cannot take another entry's account."""
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_USERNAME: "other@example.com", CONF_PASSWORD: PASSWORD},
+        unique_id="other@example.com",
+        version=1,
+        minor_version=2,
+    )
+    other.add_to_hass(hass)
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+        unique_id=None,
+        version=1,
+        minor_version=2,
+    )
+    legacy.add_to_hass(hass)
+    result = await legacy.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: " Other@Example.com ", CONF_PASSWORD: "pw2"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert legacy.data[CONF_USERNAME] == USERNAME

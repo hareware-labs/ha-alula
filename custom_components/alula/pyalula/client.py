@@ -313,7 +313,10 @@ class AlulaClient:
 
     async def login(self, username: str, password: str) -> None:
         """Authenticate with username/password and store the token."""
-        self._closing = False
+        if self._closing:
+            # close() is terminal: a re-login racing an unload must not reopen
+            # a session/socket that nothing will ever close.
+            raise AlulaApiError("Alula client is closed")
         data = await self._token_request({
             "grant_type": "password",
             "username": username,
@@ -1127,6 +1130,12 @@ class AlulaClient:
             except asyncio.TimeoutError:
                 _LOGGER.warning("No reply from panel to %s within %ss", inner.get("cmdrsp"), timeout)
                 return None
+            except AlulaApiError as err:
+                # The command was sent; the socket died before a reply. It may
+                # have reached the panel, so this is "unconfirmed", not "failed".
+                _LOGGER.warning("Lost connection before the panel replied to %s: %s",
+                                inner.get("cmdrsp"), err)
+                return None
         finally:
             self._pending_commands.pop(request_id, None)
 
@@ -1252,6 +1261,8 @@ class AlulaClient:
     # ------------------------------------------------------------------
 
     def _get_session(self) -> aiohttp.ClientSession:
+        if self._closing:
+            raise AlulaApiError("Alula client is closed")
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)

@@ -261,3 +261,16 @@ async def test_keypad_push_requests_refresh(
     await hass.async_block_till_done(wait_background_tasks=True)
     # Debounced request_refresh runs immediately on the first call.
     assert mock_client.get_panel_status.await_count == before + 1
+
+
+async def test_unknown_panel_id_at_setup_is_config_error(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """A saved panel id that is not on the account stops retrying."""
+    from custom_components.alula.pyalula import AlulaPanelNotFoundError
+
+    mock_client.get_panel_status.side_effect = AlulaPanelNotFoundError("not found")
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.reason and "Panel ID" in config_entry.reason
