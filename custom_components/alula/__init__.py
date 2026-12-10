@@ -12,15 +12,16 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from .const import CONF_PANEL_ID, DATA_CLIENT, DATA_COORDINATOR, DOMAIN
 from .coordinator import AlulaCoordinator
 
-# Import pyalula from the sibling directory during development.
-# In a published integration this would be a PyPI package.
+# hareware-dist: pyalula is vendored in ./pyalula (copied from the repo-root
+# pyalula/ package; tests/test_vendored.py keeps the two identical), so the
+# integration installs without a PyPI release.
 try:
-    from pyalula import AlulaClient
-    from pyalula.client import AlulaAuthError, AlulaApiError
+    from .pyalula import AlulaClient
+    from .pyalula.client import AlulaAuthError, AlulaApiError
 except ImportError as exc:
     raise ImportError(
-        "pyalula library not found. Add the pyalula/ directory to PYTHONPATH "
-        "or install it with: pip install -e /path/to/ha-alula"
+        "Vendored pyalula not found in custom_components/alula/pyalula; "
+        "reinstall the integration"
     ) from exc
 
 _LOGGER = logging.getLogger(__name__)

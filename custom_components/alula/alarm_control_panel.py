@@ -21,7 +21,7 @@ from .const import DATA_CLIENT, DATA_COORDINATOR, DOMAIN
 from .coordinator import AlulaCoordinator
 
 try:
-    from pyalula import AlulaApiError, AlulaClient, AlarmPanel, ArmState
+    from .pyalula import AlulaApiError, AlulaClient, AlarmPanel, ArmState
 except ImportError:
     pass
 

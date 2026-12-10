@@ -18,7 +18,7 @@ from .const import DATA_COORDINATOR, DOMAIN
 from .coordinator import AlulaCoordinator
 
 try:
-    from pyalula import AlarmPanel, Zone, ZoneType
+    from .pyalula import AlarmPanel, Zone, ZoneType
 except ImportError:
     pass
 

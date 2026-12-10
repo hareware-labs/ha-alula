@@ -11,8 +11,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
 
 try:
-    from pyalula import AlulaClient, AlarmPanel
-    from pyalula.client import AlulaAuthError, AlulaApiError
+    from .pyalula import AlulaClient, AlarmPanel
+    from .pyalula.client import AlulaAuthError, AlulaApiError
 except ImportError:
     pass
 

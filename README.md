@@ -1,5 +1,7 @@
 # Alula for Home Assistant
 
+> **hareware-labs fork (`hareware-dist` branch / `v0.1.2.x` releases):** includes the Connect+ arming fix from [pschorf/ha-alula#4](https://github.com/pschorf/ha-alula/pull/4) with `pyalula` vendored inside `custom_components/alula/pyalula`, so it installs without a PyPI release. Install: in HACS add `https://github.com/hareware-labs/ha-alula` as a custom repository (category *Integration*), or copy `custom_components/alula` from the [latest release](https://github.com/hareware-labs/ha-alula/releases/latest) into `/config/custom_components/` and restart Home Assistant. Switch back to upstream once it ships `pyalula 0.1.2`.
+
 A [Home Assistant](https://www.home-assistant.io/) custom integration for [Alula](https://www.alula.com/) security alarm panels (Connect+, Helix, etc.).
 
 ## Features
