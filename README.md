@@ -91,7 +91,7 @@ Go to **Settings > Devices & services > Add integration > Alula**, or use the **
 |---|---|---|
 | Email | Yes | The email address you use to sign in to the Alula app. |
 | Password | Yes | Your Alula account password. |
-| Panel ID | No | Only needed if your account has multiple panels. Found in the Alula app under device settings. Blank uses the first panel on the account. |
+| Panel ID | No | Only needed if your account has multiple panels. Found in the Alula app under device settings. Blank uses the first panel on the account. An ID that is not on the account is rejected. |
 
 Each Alula account can be added once.
 
@@ -132,13 +132,14 @@ One device per panel, named after the panel in the Alula app.
 
 | State | When |
 |---|---|
-| Disarmed | The Alula cloud reports `disarm`, or a value the integration does not recognize. |
+| Disarmed | The Alula cloud reports `disarm`. |
+| Unknown | The Alula cloud reports a value the integration does not recognize. A warning is logged once per value. |
 | Armed home / Armed away / Armed night | The Alula cloud reports `stay` / `away` / `night`. |
 | Arming | The panel reports an exit delay. |
 | Pending | The panel reports an entry delay while armed. |
 | Triggered | The Alula cloud reports `triggered`, or the panel reports zones in alarm while armed. |
 
-Arming, Pending and the zone-alarm case of Triggered need the panel to answer partition status requests. Pending and Triggered are only shown while armed, so an alarm-memory flag left after disarming does not show as Triggered.
+Arming, Pending and the zone-alarm case of Triggered need the panel to answer partition status requests. Status older than two polls is ignored. Pending and Triggered are only shown while armed, so an alarm-memory flag left after disarming does not show as Triggered.
 
 Status is polled every 30 seconds. Panels that push keypad events trigger an immediate refresh when the arm state changes.
 
@@ -196,7 +197,8 @@ Replace `alarm_control_panel.alula_panel` with your entity ID. If you set a code
 | `Invalid or missing alarm code for <entity_id>.` | A local code is set and was not entered correctly. | Enter the code, or remove it under [options](#options-alarm-code). |
 | Disarm fails on an older panel with `Unsupported command` | The panel needs a PIN for disarm. | Set the alarm code to your panel user code. |
 | No zone sensors | Connect+ panels reject zone status requests. The log shows `Panel <id> rejected all <n> zone requests (...); zone polling is disabled for this session` once. | Expected on Connect+. Arm and disarm are not affected. |
-| Log warning `No reply from panel to <command> within 10s` | The panel did not answer in time. The command may still have taken effect. | Check the panel's connection in the Alula app. The state updates on the next poll. |
+| `The panel did not confirm the command. Check the alarm state.` | The panel did not answer within 10 seconds. The command may still have taken effect. | Check the alarm state before retrying. If it keeps happening, check the panel's connection in the Alula app. |
+| Setup retries with `Panel ID not found` | The saved Panel ID is not on the account. | Use **⋮ > Reconfigure** to correct it, or clear it to use the first panel. |
 | Home Assistant asks to re-authenticate | Alula rejected the stored password, even after one automatic sign-in retry. | Enter the current password. |
 | Setup: `Invalid email or password. Please check your credentials.` | Wrong credentials. | Sign in to the Alula app with the same email and password. |
 | Setup: `Could not connect to the Alula API. Please check your internet connection.` | Home Assistant cannot reach the Alula cloud. | Check DNS and outbound HTTPS to `api.alula.net` and `api.alulaprod.com`. |

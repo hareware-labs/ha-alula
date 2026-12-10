@@ -29,7 +29,14 @@ First release of this fork. Changes are relative to upstream `pyalula` 0.1.2.
 - Config entries created by upstream get a unique ID (the account email, lowercased) so duplicate detection and reauthentication work.
 
 ### Fixed
-
+- A command the panel never confirms is reported as an error instead of success.
+- Commands wait for the WebSocket handshake to finish before sending.
+- A Panel ID that is not on the account is rejected instead of silently using the first panel.
+- An unrecognized arm state shows as Unknown instead of Disarmed.
+- Stale partition status is ignored, so Arming or Triggered cannot stick after a lost connection.
+- Concurrent legacy commands no longer share a request ID.
+- An expired token during a command signs in again and retries once instead of asking to re-authenticate.
+- Reconfigure works for entries created by upstream.
 - The integration stops updating after the WebSocket drops ([pschorf/ha-alula#1](https://github.com/pschorf/ha-alula/issues/1)). The WebSocket now sends a heartbeat and reconnects on the next poll or command.
 - Commands waiting for a reply fail at once when the WebSocket drops, instead of waiting for the timeout.
 - An expired or revoked token triggers one sign-in with the stored credentials before Home Assistant asks for reauthentication. Concurrent token refreshes are serialized.
